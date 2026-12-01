@@ -206,14 +206,24 @@ export function installLaborer(host: Host) {
     } catch (error) { status(`Worker paused: ${String(error)} Pending results are retained on this device.`); }
     finally { active = false; await wake?.release().catch(() => {}); wake = undefined; host.lock(false); singleTabLock?.(); singleTabLock = undefined; controls(); }
   });
+  async function requestLog(action: 'recipeCheck' | 'recipeSave' | 'recipeFinish', fields?: Record<string, unknown>) {
+    const bridge = client;
+    if (!connected || !bridge) throw new Error('Connect the Google queue before running research or the recipe test.');
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return await bridge.request(action, fields);
+      } catch (error) {
+        if (!isTransient(error) || attempt === 3 || client !== bridge) throw error;
+        // Reuse the same row ID if Sheets wrote the row before the reply timed out.
+        status('Google Sheets request interrupted. Retrying…');
+        await delay(1000 * 2 ** attempt + Math.floor(Math.random() * 500));
+      }
+    }
+  }
   return {
-    async recipeLog(action: 'recipeSave' | 'recipeFinish', fields: Record<string, unknown>) {
-      if (!connected || !client) throw new Error('Connect the Google queue before running the recipe test.');
-      return client.request(action, fields);
-    },
+    recipeLog: requestLog,
     async checkRecipeLog() {
-      if (!connected || !client) throw new Error('Connect the Google queue before running the recipe test.');
-      const result = await client.request('recipeCheck');
+      const result = await requestLog('recipeCheck');
       if (!result.ok) throw new Error('The Google queue bridge needs the recipe logging update.');
     },
   };
