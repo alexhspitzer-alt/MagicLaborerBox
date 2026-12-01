@@ -1,5 +1,6 @@
 const API = 'https://en.wikibooks.org/w/api.php';
 const MAX_SEARCHES = 12;
+const MAX_RECIPES = 3;
 
 type Hit = { pageid: number; title: string };
 type SearchResult = { query?: { search: Hit[] }; continue?: { sroffset: number; continue: string } };
@@ -17,7 +18,7 @@ async function request<T>(parameters: Record<string, string>): Promise<T> {
   return data;
 }
 
-function readIngredients(html: string): string {
+function readSection(html: string, heading: RegExp): string {
   const template = document.createElement('template');
   template.innerHTML = html;
   let sectionLevel = 0;
@@ -26,7 +27,7 @@ function readIngredients(html: string): string {
     const level = /^H[2-6]$/.test(node.tagName) ? Number(node.tagName[1]) : 0;
     if (level) {
       if (sectionLevel && level <= sectionLevel) break;
-      if (/^ingredients$/i.test(node.textContent.trim())) sectionLevel = level;
+      if (heading.test(node.textContent.trim())) sectionLevel = level;
     } else if (sectionLevel && !node.closest('table, nav, .mw-editsection') && !node.parentElement?.closest('li')) {
       const line = node.textContent.trim();
       if (line) lines.push(line);
@@ -35,14 +36,8 @@ function readIngredients(html: string): string {
   return lines.join('\n');
 }
 
-export function parseVerdict(answer: string): 'YES' | 'NO' | 'UNCERTAIN' {
-  const cleaned = answer.replace(/[`*_~"'“”‘’]/g, '').trim()
-    .replace(/^\s*(?:[-•>]+\s+)?(?:(?:answer|verdict|result)\s*[:=-]\s*)?\(?\s*/i, '');
-  const verdict = /^(yes|no|uncertain)\s*[.!;)]*$/i.exec(cleaned)?.[1].toUpperCase();
-  return verdict === 'YES' || verdict === 'NO' ? verdict : 'UNCERTAIN';
-}
-
-export async function findRecipe(query: string, classify: (ingredients: string, page: { title: string; url: string }) => Promise<string>, report: Report): Promise<(Hit & { ingredients: string }) | null> {
+export async function* findRecipes(query: string, report: Report) {
+  let found = 0;
   const seen = new Set<number>();
   let cursor: SearchResult['continue'];
   for (let attempt = 1; attempt <= MAX_SEARCHES; attempt++) {
@@ -52,23 +47,23 @@ export async function findRecipe(query: string, classify: (ingredients: string, 
       ...(cursor && { sroffset: String(cursor.sroffset), continue: cursor.continue }),
     });
     const hit = search.query?.search[0];
-    if (!hit) return null;
+    if (!hit) return;
     cursor = search.continue;
     if (!seen.has(hit.pageid)) {
       seen.add(hit.pageid);
       const page = { title: hit.title.replace(/^Cookbook:/, ''), url: `https://en.wikibooks.org/?curid=${hit.pageid}` };
       report('Reading', page);
       const article = await request<ParsedPage>({ action: 'parse', pageid: String(hit.pageid), prop: 'text' });
-      const ingredients = readIngredients(article.parse?.text ?? '');
-      if (ingredients) {
-        const verdict = await classify(ingredients, page);
-        report(verdict, page);
-        if (verdict === 'NO') return { ...hit, ingredients };
+      const html = article.parse?.text ?? '';
+      const ingredients = readSection(html, /^ingredients$/i);
+      const directions = readSection(html, /^(?:procedure|instructions|directions|method|preparation|steps)$/i);
+      if (ingredients && directions) {
+        yield { ...page, ingredients, directions };
+        if (++found === MAX_RECIPES) return;
       } else {
-        report('Skipped page without an ingredient list', page);
+        report('Skipped page without ingredients and directions', page);
       }
     }
-    if (!cursor) return null;
+    if (!cursor) return;
   }
-  return null;
 }

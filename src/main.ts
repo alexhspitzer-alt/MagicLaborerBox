@@ -1,5 +1,5 @@
 import { installLaborer } from './laborer';
-import { findRecipe, parseVerdict } from './recipe-search';
+import { findRecipes } from './recipe-search';
 import type { Job } from './queue-client';
 import './style.css';
 import { detectDevice } from './device';
@@ -259,56 +259,7 @@ element('recipe-start').addEventListener('click', async () => {
   controls();
   try {
     await laborer.checkRecipeLog();
-    const recipe = await findRecipe(query, async (ingredients, page) => {
-      const id = crypto.randomUUID();
-      status.textContent = 'Listing allergens from the full ingredient list…';
-      let explanation = '';
-      const analysis = await generateJob({
-        id: 'recipe-analysis',
-        instructions: 'Read the entire recipe ingredient list at once. List all food allergens present, one per line, with the ingredient that supplies each allergen. Include optional ingredients and label them optional. Use only the listed ingredients and their stated contents. Do not guess about brands or cross-contact. If you identify none, reply NONE.',
-        input: ingredients,
-        maxTokens: 256,
-      }, text => { explanation += text; });
-      const saved = await laborer.recipeLog('recipeSave', {
-        id, ...page, query, ingredients, explanation, model: analysis.model,
-      });
-      if (typeof saved.explanation !== 'string') throw new Error('Sheets did not return the saved explanation.');
-
-      const allergenEntry = document.createElement('li');
-      const heading = document.createElement('strong');
-      heading.textContent = `Model's allergen list · ${page.title}`;
-      const output = document.createElement('div');
-      output.style.whiteSpace = 'pre-wrap';
-      output.textContent = saved.explanation.trim() || 'The model returned an empty list.';
-      allergenEntry.append(heading, output);
-      trace.append(allergenEntry);
-
-      status.textContent = 'Checking the allergen list read back from Sheets…';
-      let reply = '';
-      const interpretation = await generateJob({
-        id: 'recipe-verdict',
-        instructions: 'Does this allergen list identify peanuts or tree nuts, including in optional ingredients? Reply YES if it does, NO if it lists only other allergens or says NONE, or UNCERTAIN if the list is ambiguous.',
-        input: saved.explanation,
-        maxTokens: 24,
-      }, text => { reply += text; });
-      const analysisComplete = analysis.finishReason === 'stop' && Boolean(saved.explanation.trim());
-      let verdict = analysisComplete && interpretation.finishReason === 'stop' ? parseVerdict(reply) : 'UNCERTAIN';
-      if (verdict === 'UNCERTAIN') {
-        status.textContent = 'Retrying the verdict at temperature 0.5…';
-        let retryReply = '';
-        const retry = await generateJob({
-          id: 'recipe-verdict-retry',
-          instructions: '[temperature=0.5] Does this allergen list identify peanuts or tree nuts, including in optional ingredients? Reply with exactly one word: YES or NO.',
-          input: saved.explanation,
-          maxTokens: 24,
-        }, text => { retryReply += text; });
-        verdict = analysisComplete && retry.finishReason === 'stop' ? parseVerdict(retryReply) : 'UNCERTAIN';
-        reply = `First reply: ${reply}\n\nRetry at temperature 0.5: ${retryReply}`;
-      }
-      const result = await laborer.recipeLog('recipeFinish', { id, verdict, reply });
-      if (!result.ok) throw new Error('Sheets did not acknowledge the saved verdict.');
-      return verdict;
-    }, (message, page) => {
+    const recipes = findRecipes(query, (message, page) => {
       const row = document.createElement('li');
       row.textContent = message;
       if (page) {
@@ -322,20 +273,35 @@ element('recipe-start').addEventListener('click', async () => {
       trace.append(row);
       status.textContent = message;
     });
-    status.textContent = recipe ? 'Stopped at the first NO. Ingredients are shown below.' : 'Search ended without a NO.';
-    if (recipe) {
-      const result = document.createElement('li');
-      const label = document.createElement('strong');
-      label.textContent = 'Ingredients';
-      const list = document.createElement('ul');
-      for (const ingredient of recipe.ingredients.split('\n')) {
-        const line = document.createElement('li');
-        line.textContent = ingredient;
-        list.append(line);
-      }
-      result.append(label, list);
-      trace.append(result);
+    let converted = 0;
+    for await (const recipe of recipes) {
+      status.textContent = `Converting ${recipe.title} to vegan…`;
+      const source = `Ingredients\n${recipe.ingredients}\n\nDirections\n${recipe.directions}`;
+      let conversion = '';
+      const result = await generateJob({
+        id: 'recipe-vegan',
+        instructions: 'Rewrite this recipe as a vegan recipe. Replace every animal-derived ingredient, including optional ones, with a vegan substitute. Keep the original quantities and cooking details where practical and adjust the directions to use the substitutes. Return a complete Ingredients section and numbered Directions. If it is already vegan, keep it as written.',
+        input: source,
+        maxTokens: 768,
+      }, text => { conversion += text; });
+
+      const entry = document.createElement('li');
+      const heading = document.createElement('strong');
+      heading.textContent = `Vegan rewrite · ${recipe.title}${result.finishReason === 'stop' && conversion.trim() ? '' : ' (incomplete)'}`;
+      const output = document.createElement('div');
+      output.style.whiteSpace = 'pre-wrap';
+      output.textContent = conversion.trim() || 'The model returned no recipe.';
+      entry.append(heading, output);
+      trace.append(entry);
+
+      const saved = await laborer.recipeLog('recipeSave', {
+        id: crypto.randomUUID(), title: `Vegan rewrite · ${recipe.title}`, url: recipe.url,
+        query, ingredients: source, explanation: conversion, model: result.model,
+      });
+      if (typeof saved.explanation !== 'string') throw new Error('Sheets did not confirm the saved rewrite.');
+      converted++;
     }
+    status.textContent = converted ? `Processed ${converted} recipe${converted === 1 ? '' : 's'}. See the rewrites below.` : 'No recipes with both ingredients and directions were found.';
   } catch (error) {
     status.textContent = error instanceof Error ? error.message : String(error);
   } finally {
