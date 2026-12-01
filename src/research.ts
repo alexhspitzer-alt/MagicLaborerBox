@@ -12,14 +12,20 @@ export async function research(question: string, generate: Generate, log: (event
   const notes: string[] = [];
   const attempts: string[] = [];
   const failures: string[] = [];
+  const guesses: string[] = [];
   const seen = new Set<string>();
   for (let round = 0; round < LOOKUP_LIMIT; round++) {
     const evidence = notes.join(' ') || 'None yet.';
     const prior = attempts.join('; ') || 'None.';
     const choice = await generate(
-      'Pick the best tool ID for the next evidence lookup. Reply with the ID only, or DONE if the evidence answers the question.',
+      notes.length
+        ? 'Pick the best tool ID for the next evidence lookup. Reply with the ID only, or DONE if the evidence answers the question.'
+        : 'No sources have been read yet. Pick one tool ID from the list for a first lookup. Reply with that ID only.',
       `Tools: ${toolMenu}\nQuestion: ${clip(question, 165)}\nEvidence: ${clip(evidence, 120)}\nTried: ${clip(prior, 135)}`, 32,
     );
+    const guess = `Round ${round + 1}: ${JSON.stringify(choice)}`;
+    guesses.push(guess);
+    log({ label: 'Raw tool guess', text: guess });
     if (notes.length && /^DONE[.!]?$/i.test(choice.trim())) break;
     const tool = selectTool(choice) ?? selectTool(choice.replace(/^[\s>*_`"']+/, '').replace(/^I (?:would |will )?(?:choose|pick|recommend|use)\s+/i, ''));
     if (!tool) {
@@ -69,9 +75,9 @@ export async function research(question: string, generate: Generate, log: (event
     notes.push(`[${notes.length + 1}] ${clip(summary || 'No model summary.', 140)}`);
   }
   if (!notes.length) {
-    log({ label: 'Result', text: ['No readable sources were found for this question.', ...failures].join('\n') });
+    log({ label: 'Result', text: ['No readable sources were found for this question.', ...failures, 'Raw tool guesses', ...guesses].join('\n') });
     return;
   }
   const answer = await generate('Answer the original question using only these notes. Cite [1], [2], or [3] for supported claims. State what remains unanswered.', `Question: ${question}\nNotes:\n${notes.join('\n')}`, 180);
-  log({ label: 'Answer and gaps', text: answer });
+  log({ label: 'Answer and gaps', text: `${answer}\n\nRaw tool guesses\n${guesses.join('\n')}` });
 }
