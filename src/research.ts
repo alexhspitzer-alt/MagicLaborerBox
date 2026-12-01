@@ -11,6 +11,7 @@ function clip(text: string, bytes: number): string {
 export async function research(question: string, generate: Generate, log: (event: Event) => void): Promise<void> {
   const notes: string[] = [];
   const attempts: string[] = [];
+  const failures: string[] = [];
   const seen = new Set<string>();
   for (let round = 0; round < LOOKUP_LIMIT; round++) {
     const evidence = notes.join(' ') || 'None yet.';
@@ -20,9 +21,11 @@ export async function research(question: string, generate: Generate, log: (event
       `Tools: ${toolMenu}\nQuestion: ${clip(question, 165)}\nEvidence: ${clip(evidence, 120)}\nTried: ${clip(prior, 135)}`, 32,
     );
     if (notes.length && /^DONE[.!]?$/i.test(choice.trim())) break;
-    const tool = selectTool(choice);
+    const tool = selectTool(choice) ?? selectTool(choice.replace(/^[\s>*_`"']+/, '').replace(/^I (?:would |will )?(?:choose|pick|recommend|use)\s+/i, ''));
     if (!tool) {
-      log({ label: 'Lookup skipped', text: `No recognized tool was selected. Model reply: ${choice}` });
+      const reason = `Round ${round + 1}: unrecognized tool reply ${JSON.stringify(clip(choice, 150))}`;
+      failures.push(reason);
+      log({ label: 'Lookup skipped', text: reason });
       continue;
     }
     log({ label: 'Tool selected', text: tool.label });
@@ -34,7 +37,9 @@ export async function research(question: string, generate: Generate, log: (event
     const query = clip(plan.match(/^\s*(?:[-*]\s*)?QUERY\s*:\s*(.+)$/im)?.[1]?.trim() ?? '', 150);
     const attempt = `${tool.id}: ${query}`;
     if (!query || attempts.some(previous => previous.replace(/ \(failed\)| \(empty\)$/g, '').toLowerCase() === attempt.toLowerCase())) {
-      log({ label: 'Lookup skipped', text: query ? 'This tool and query were already tried.' : 'The model did not supply a QUERY line.' });
+      const reason = query ? 'This tool and query were already tried.' : 'The model did not supply a QUERY line.';
+      failures.push(`${tool.label}: ${reason}`);
+      log({ label: 'Lookup skipped', text: reason });
       continue;
     }
     attempts.push(attempt);
@@ -45,11 +50,14 @@ export async function research(question: string, generate: Generate, log: (event
       page = await lookupSource(tool, query, seen);
     } catch (error) {
       attempts[attempts.length - 1] += ' (failed)';
-      log({ label: 'Lookup failed', text: `${tool.label}: ${error instanceof Error ? error.message : String(error)}` });
+      const reason = `${tool.label}: ${error instanceof Error ? error.message : String(error)}`;
+      failures.push(reason);
+      log({ label: 'Lookup failed', text: reason });
       continue;
     }
     if (!page) {
       attempts[attempts.length - 1] += ' (empty)';
+      failures.push(`${tool.label}: no new readable record.`);
       log({ label: 'Source skipped', text: 'No new readable record was returned.' });
       continue;
     }
@@ -61,7 +69,7 @@ export async function research(question: string, generate: Generate, log: (event
     notes.push(`[${notes.length + 1}] ${clip(summary || 'No model summary.', 140)}`);
   }
   if (!notes.length) {
-    log({ label: 'Result', text: 'No readable sources were found for this question.' });
+    log({ label: 'Result', text: ['No readable sources were found for this question.', ...failures].join('\n') });
     return;
   }
   const answer = await generate('Answer the original question using only these notes. Cite [1], [2], or [3] for supported claims. State what remains unanswered.', `Question: ${question}\nNotes:\n${notes.join('\n')}`, 180);
