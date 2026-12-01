@@ -44,6 +44,17 @@
       <p id="queue-job"></p><pre id="queue-output" aria-label="Current job output"></pre>
       <div class="queue-actions"><button id="queue-download" class="secondary">Download pending result</button><button id="queue-discard" class="secondary">Remove pending result</button></div>
     </section>
+    <section class="panel queue" aria-label="Wikipedia research">
+      <h2>Wikipedia research</h2>
+      <form id="research-form">
+        <label for="research-question">Research question
+          <input id="research-question" required maxlength="180">
+        </label>
+        <button id="research-start" disabled>Find sources</button>
+      </form>
+      <p id="research-status" role="status">Load a text model to start.</p>
+      <ol id="research-trace"></ol>
+    </section>
     <section class="panel queue" aria-label="Vegan recipe test">
       <h2>Vegan recipe test</h2>
       <label for="recipe-query">Search Wikibooks Cookbook<input id="recipe-query" value="chocolate chip cookies" maxlength="100"></label>

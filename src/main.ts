@@ -1,3 +1,4 @@
+import { research } from './research';
 import { installLaborer } from './laborer';
 import { findRecipes } from './recipe-search';
 import type { Job } from './queue-client';
@@ -31,6 +32,7 @@ try {
 const inference = new Inference(error => { loaded = false; ui.error(error); controls(); });
 const imageInference = new ImageInference();
 function controls(generating = false) {
+  element<HTMLButtonElement>('research-start').disabled = !loaded || mode !== 'text' || busy || laborerLocked;
   ui.controls(loaded, busy || laborerLocked, supported, generating);
   const recipeStart = element<HTMLButtonElement>('recipe-start');
   recipeStart.disabled = !loaded || mode !== 'text' || busy || laborerLocked;
@@ -307,6 +309,53 @@ element('recipe-start').addEventListener('click', async () => {
   } finally {
     busy = false;
     input.disabled = false;
+    controls();
+  }
+});
+
+element<HTMLFormElement>('research-form').addEventListener('submit', async event => {
+  event.preventDefault();
+  if (!loaded || mode !== 'text' || busy || laborerLocked) return;
+  const field = element<HTMLInputElement>('research-question');
+  const question = field.value.trim();
+  if (!question) return;
+  const status = element('research-status');
+  const trace = element('research-trace');
+  trace.replaceChildren();
+  busy = true;
+  field.disabled = true;
+  controls();
+  try {
+    await research(question, async (instructions, input, maxTokens) => {
+      status.textContent = 'Running the local model…';
+      let answer = '';
+      await generateJob({ id: 'research', instructions, input, maxTokens }, delta => { answer += delta; });
+      return answer;
+    }, entry => {
+      const row = document.createElement('li');
+      const heading = document.createElement('strong');
+      heading.textContent = entry.label;
+      row.append(heading);
+      if (entry.url && entry.title) {
+        const link = document.createElement('a');
+        link.href = entry.url;
+        link.textContent = entry.title;
+        link.target = '_blank';
+        link.rel = 'noopener noreferrer';
+        row.append(' · ', link);
+      }
+      const output = document.createElement('div');
+      output.style.whiteSpace = 'pre-wrap';
+      output.textContent = entry.text;
+      row.append(output);
+      trace.append(row);
+      status.textContent = entry.label;
+    });
+  } catch (error) {
+    status.textContent = error instanceof Error ? error.message : String(error);
+  } finally {
+    busy = false;
+    field.disabled = false;
     controls();
   }
 });
