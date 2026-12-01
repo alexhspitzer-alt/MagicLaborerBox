@@ -38,7 +38,7 @@ function readIngredients(html: string): string {
 export function parseVerdict(answer: string): 'YES' | 'NO' | 'UNCERTAIN' {
   const cleaned = answer.replace(/[`*_~"'“”‘’]/g, '').trim()
     .replace(/^\s*(?:[-•>]+\s+)?(?:(?:answer|verdict|result)\s*[:=-]\s*)?\(?\s*/i, '');
-  const verdict = /^(yes|no|uncertain)(?=\s*(?:[.!,:;)\n–—-]|$))/i.exec(cleaned)?.[1].toUpperCase();
+  const verdict = /^(yes|no|uncertain)\s*[.!;)]*$/i.exec(cleaned)?.[1].toUpperCase();
   return verdict === 'YES' || verdict === 'NO' ? verdict : 'UNCERTAIN';
 }
 
