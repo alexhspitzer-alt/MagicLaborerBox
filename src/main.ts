@@ -274,6 +274,15 @@ element('recipe-start').addEventListener('click', async () => {
       });
       if (typeof saved.explanation !== 'string') throw new Error('Sheets did not return the saved explanation.');
 
+      const allergenEntry = document.createElement('li');
+      const heading = document.createElement('strong');
+      heading.textContent = `Model's allergen list · ${page.title}`;
+      const output = document.createElement('div');
+      output.style.whiteSpace = 'pre-wrap';
+      output.textContent = saved.explanation.trim() || 'The model returned an empty list.';
+      allergenEntry.append(heading, output);
+      trace.append(allergenEntry);
+
       status.textContent = 'Checking the allergen list read back from Sheets…';
       let reply = '';
       const interpretation = await generateJob({
