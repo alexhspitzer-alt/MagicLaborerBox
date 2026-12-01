@@ -181,7 +181,10 @@ const tools: Tool[] = [
 export const toolMenu = 'Reference: wikipedia,wiktionary,wikibooks,wikisource,wikivoyage,commons,wikidata. Papers: europepmc,pubmed,arxiv,crossref,datacite,dblp. Books/history: openlibrary,gutendex,loc,archive. Stats: worldbank,bls,eurostat,oecd. Earth/weather: usgs,nws,openmeteo. Wildlife: gbif,inaturalist.';
 
 export function selectTool(choice: string): Tool | undefined {
-  const id = choice.replace(/^[\s*\-]*(?:tool\s*:\s*)?/i, '').match(/^[a-z]+/i)?.[0]?.toLowerCase();
+  const id = choice.trim()
+    .replace(/^[\s>*\x60"'-]+/, '')
+    .replace(/^(?:tool|reference|papers|books\/history|stats|earth\/weather|wildlife)\s*:\s*/i, '')
+    .match(/^[\s*\x60"']*([a-z]+)\b/i)?.[1]?.toLowerCase();
   return tools.find(tool => tool.id === id);
 }
 
