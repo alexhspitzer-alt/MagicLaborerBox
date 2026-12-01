@@ -326,12 +326,19 @@ element<HTMLFormElement>('research-form').addEventListener('submit', async event
   field.disabled = true;
   controls();
   try {
+    await laborer.checkRecipeLog();
+    const sources: string[] = [];
+    let model = '';
+    let finalResult = '';
     await research(question, async (instructions, input, maxTokens) => {
       status.textContent = 'Running the local model…';
       let answer = '';
-      await generateJob({ id: 'research', instructions, input, maxTokens }, delta => { answer += delta; });
+      const result = await generateJob({ id: 'research', instructions, input, maxTokens }, delta => { answer += delta; });
+      model = result.model;
       return answer;
     }, entry => {
+      if (entry.label === 'Answer and gaps' || entry.label === 'Result') finalResult = entry.text;
+      if (entry.url && entry.title) sources.push(`[${sources.length + 1}] ${entry.title} · ${entry.url}`);
       const row = document.createElement('li');
       const heading = document.createElement('strong');
       heading.textContent = entry.label;
@@ -351,6 +358,13 @@ element<HTMLFormElement>('research-form').addEventListener('submit', async event
       trace.append(row);
       status.textContent = entry.label;
     });
+    status.textContent = 'Saving research result to Sheets…';
+    const saved = await laborer.recipeLog('recipeSave', {
+      id: crypto.randomUUID(), query: question, title: 'Research result', url: '',
+      ingredients: sources.join('\n'), explanation: finalResult || 'The model returned no final answer.', model,
+    });
+    if (typeof saved.explanation !== 'string') throw new Error('Sheets did not confirm the saved result.');
+    status.textContent = 'Saved to Sheets · Recipe Test tab.';
   } catch (error) {
     status.textContent = error instanceof Error ? error.message : String(error);
   } finally {
