@@ -261,11 +261,11 @@ element('recipe-start').addEventListener('click', async () => {
     await laborer.checkRecipeLog();
     const recipe = await findRecipe(query, async (ingredients, page) => {
       const id = crypto.randomUUID();
-      status.textContent = 'Analyzing the full ingredient list…';
+      status.textContent = 'Listing allergens from the full ingredient list…';
       let explanation = '';
       const analysis = await generateJob({
         id: 'recipe-analysis',
-        instructions: 'Read the entire ingredient list. Identify any peanuts, tree nuts, or ingredients that explicitly contain either, including optional ingredients. Explain what you found in your own words.',
+        instructions: 'Read the entire recipe ingredient list at once. List all food allergens present, one per line, with the ingredient that supplies each allergen. Include optional ingredients and label them optional. Use only the listed ingredients and their stated contents. Do not guess about brands or cross-contact. If you identify none, reply NONE.',
         input: ingredients,
         maxTokens: 256,
       }, text => { explanation += text; });
@@ -274,11 +274,11 @@ element('recipe-start').addEventListener('click', async () => {
       });
       if (typeof saved.explanation !== 'string') throw new Error('Sheets did not return the saved explanation.');
 
-      status.textContent = 'Interpreting the explanation read back from Sheets…';
+      status.textContent = 'Checking the allergen list read back from Sheets…';
       let reply = '';
       const interpretation = await generateJob({
         id: 'recipe-verdict',
-        instructions: 'Does this explanation say the recipe contains peanuts or tree nuts? Reply YES if it says they are present, NO if it says neither is present, or UNCERTAIN if it is ambiguous.',
+        instructions: 'Does this allergen list identify peanuts or tree nuts, including in optional ingredients? Reply YES if it does, NO if it lists only other allergens or says NONE, or UNCERTAIN if the list is ambiguous.',
         input: saved.explanation,
         maxTokens: 24,
       }, text => { reply += text; });
@@ -289,7 +289,7 @@ element('recipe-start').addEventListener('click', async () => {
         let retryReply = '';
         const retry = await generateJob({
           id: 'recipe-verdict-retry',
-          instructions: '[temperature=0.5] Does this explanation say the recipe contains peanuts or tree nuts, including optional ingredients? Reply with exactly one word: YES or NO.',
+          instructions: '[temperature=0.5] Does this allergen list identify peanuts or tree nuts, including in optional ingredients? Reply with exactly one word: YES or NO.',
           input: saved.explanation,
           maxTokens: 24,
         }, text => { retryReply += text; });
