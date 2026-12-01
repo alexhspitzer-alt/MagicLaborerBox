@@ -24,6 +24,18 @@ export function installLaborer(host: Host) {
     for (const id of ['queue-url', 'queue-key', 'queue-worker']) element<HTMLInputElement>(id).disabled = active;
     temperature.disabled = active;
   };
+  async function requestWithRetry(bridge: QueueClient, action: string, fields?: Record<string, unknown>) {
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return await bridge.request(action, fields);
+      } catch (error) {
+        if (!isTransient(error) || attempt === 3 || client !== bridge) throw error;
+        // Reuse the same row ID if Sheets wrote the row before the reply timed out.
+        status('Google Sheets request interrupted. Retrying…');
+        await delay(1000 * 2 ** attempt + Math.floor(Math.random() * 500));
+      }
+    }
+  }
   try {
     const saved = JSON.parse(localStorage.getItem(SETTINGS) || '{}');
     element<HTMLInputElement>('queue-url').value = saved.endpoint || 'https://script.google.com/macros/s/AKfycbx93cQePRgC3-isSxCseAazz0Q2shopdXaEzGQs5uFyvsLaPGxPrtSzHRr0L42uVKOf/exec';
@@ -51,7 +63,7 @@ export function installLaborer(host: Host) {
       const token = element<HTMLInputElement>('queue-key').value.trim();
       if (!token || !/^[a-zA-Z0-9_-]{1,100}$/.test(worker)) throw new Error('Enter a worker key and an ID using letters, numbers, underscores or hyphens.');
       client = new QueueClient(endpoint, token, worker); status('Connecting to Google…');
-      const info = await client.request('ping');
+      const info = await requestWithRetry(client, 'ping');
       if (info.recoveryVersion !== 1) throw new Error('Update the Google queue bridge deployment before using this worker: claim recovery is not installed.');
       localStorage.setItem(SETTINGS, JSON.stringify({ endpoint, worker }));
       try {
@@ -209,16 +221,7 @@ export function installLaborer(host: Host) {
   async function requestLog(action: 'recipeCheck' | 'recipeSave' | 'recipeFinish', fields?: Record<string, unknown>) {
     const bridge = client;
     if (!connected || !bridge) throw new Error('Connect the Google queue before running research or the recipe test.');
-    for (let attempt = 0; ; attempt++) {
-      try {
-        return await bridge.request(action, fields);
-      } catch (error) {
-        if (!isTransient(error) || attempt === 3 || client !== bridge) throw error;
-        // Reuse the same row ID if Sheets wrote the row before the reply timed out.
-        status('Google Sheets request interrupted. Retrying…');
-        await delay(1000 * 2 ** attempt + Math.floor(Math.random() * 500));
-      }
-    }
+    return requestWithRetry(bridge, action, fields);
   }
   return {
     recipeLog: requestLog,
