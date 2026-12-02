@@ -18,11 +18,12 @@ export async function research(question: string, generate: Generate, log: (event
   for (let round = 0; round < LOOKUP_LIMIT; round++) {
     const evidence = notes.join(' ') || 'None yet.';
     const prior = attempts.join('; ') || 'None.';
+    const feedback = failures[failures.length - 1] || '';
     const choice = await generate(
       notes.length
         ? 'Pick the best tool ID for the next evidence lookup. Reply with the ID only, or DONE if the evidence answers the question.'
         : 'No useful evidence yet. Pick one tool ID from the list for the next lookup. Reply with that ID only.',
-      `Tools: ${toolMenu}\nQuestion: ${clip(question, 165)}\nEvidence: ${clip(evidence, 120)}\nTried: ${clip(prior, 135)}`, 32,
+      `Tools: ${toolMenu}\nQuestion: ${clip(question, 165)}\nEvidence: ${clip(evidence, 120)}\nTried: ${clip(prior, 135)}\nLast problem: ${clip(feedback, 160)}`, 32,
     );
     const guess = `Round ${round + 1}: ${JSON.stringify(choice)}`;
     guesses.push(guess);
@@ -37,14 +38,14 @@ export async function research(question: string, generate: Generate, log: (event
     }
     log({ label: 'Tool selected', text: tool.label });
     const plan = await generate(
-      `Find one useful missing fact using ${tool.label}. ${tool.hint} Use subject-specific terms from the original question. Return two lines. Start the first with NEED: and the second with QUERY: followed directly by your search terms.`,
-      `Question: ${question}\nEvidence: ${clip(evidence, 215)}\nAlready tried: ${clip(prior, 140)}`, 80,
+      `Write the input to ${tool.id}. ${tool.hint} Output one line containing the query itself. Omit instructions and tool names.`,
+      `Question: ${question}\nEvidence: ${clip(evidence, 215)}\nAlready tried: ${clip(prior, 140)}\nLast problem: ${clip(feedback, 160)}`, 80,
     );
     log({ label: 'Plan', text: plan });
-    const query = clip(plan.match(/^\s*(?:[-*]\s*)?QUERY\s*:\s*(.+)$/im)?.[1]?.trim().replace(/^(?:search (?:input|query|terms)|query)\s*:\s*/i, '').replace(/^["“](.*)["”]$/, '$1').trim() ?? '', 150);
+    const query = clip((plan.match(/^\s*(?:[-*]\s*)?QUERY\s*:\s*(.+)$/im)?.[1] ?? (plan.trim().includes('\n') ? '' : plan)).trim().replace(/^(?:search (?:input|query|terms)|query)\s*:\s*/i, '').replace(/^["“](.*)["”]$/, '$1').trim(), 150);
     const attempt = `${tool.id}: ${query}`;
     if (!query || attempts.some(previous => previous.replace(/ \(failed\)| \(empty\)$/g, '').toLowerCase() === attempt.toLowerCase())) {
-      const reason = query ? 'This tool and query were already tried.' : 'The model did not supply a QUERY line.';
+      const reason = query ? 'This tool and query were already tried.' : 'The model did not supply a single query.';
       failures.push(`${tool.label}: ${reason}`);
       log({ label: 'Lookup skipped', text: reason });
       continue;
@@ -72,9 +73,10 @@ export async function research(question: string, generate: Generate, log: (event
     seen.add(url + ' ' + page.title);
     const excerpt = clip(page.excerpt, 435);
     const reply = (await generate('Copy one exact passage from the excerpt that helps answer the question. If none helps, reply NO EVIDENCE.', `Question: ${question}\nTitle: ${page.title}\nExcerpt: ${excerpt}`, 100)).trim();
-    const passage = reply.replace(/^["“](.*)["”]$/s, '$1').trim();
+    const quoted = Array.from(reply.matchAll(/["“]([^"”]+)["”]/g), match => match[1].trim());
     const normalize = (value: string) => value.toLowerCase().replace(/\s+/g, ' ').trim();
-    if (!passage || /^no evidence\b/i.test(passage) || !normalize(excerpt).includes(normalize(passage))) {
+    const passage = [reply, ...quoted].find(candidate => candidate && normalize(excerpt).includes(normalize(candidate)));
+    if (!passage || /^no evidence\b/i.test(reply)) {
       const reason = `${page.title}: no verified evidence passage. Model replied: ${reply}`;
       failures.push(reason);
       log({ label: 'Source skipped', text: reason });
@@ -87,6 +89,6 @@ export async function research(question: string, generate: Generate, log: (event
     log({ label: 'Result', text: ['No supporting passage was found for this question.', ...failures, 'Queries sent', ...attempts, 'Raw tool guesses', ...guesses].join('\n') });
     return;
   }
-  const answer = await generate('Answer the original question using only these notes. Use only citation numbers present in the notes. State what remains unanswered.', `Question: ${question}\nNotes:\n${notes.join('\n')}`, 180);
+  const answer = await generate('Answer the original question using only these notes. Use only citation numbers present in the notes. Check that the notes support the specific conclusion requested. For a ranking, counts or an explicit comparison are needed. State what remains unanswered.', `Question: ${question}\nNotes:\n${notes.join('\n')}`, 180);
   log({ label: 'Answer and gaps', text: `${answer}\n\nQueries sent\n${attempts.join('\n')}\n\nRaw tool guesses\n${guesses.join('\n')}` });
 }
