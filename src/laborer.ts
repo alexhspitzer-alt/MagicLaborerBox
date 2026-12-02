@@ -200,7 +200,7 @@ export function installLaborer(host: Host) {
         try {
           const result = await host.generate(job, text => { output += text; element('queue-output').textContent = output; }, temperatureOverride);
           finishReason = result.finishReason || ''; model = result.model;
-          if (!output.trim() || finishReason !== 'stop') { resultStatus = 'Needs review'; error = 'Empty, interrupted or truncated output.'; }
+          if (!output.trim() || finishReason !== 'stop') { resultStatus = 'Needs review'; error = finishReason === 'no_evidence' ? 'No supporting passage was found.' : 'Empty, interrupted or truncated output.'; }
           if (job.format.toLowerCase() === 'json') {
             try { JSON.parse(output); } catch { resultStatus = 'Needs review'; error = 'Output is not valid JSON.'; }
           }
@@ -218,18 +218,7 @@ export function installLaborer(host: Host) {
     } catch (error) { status(`Worker paused: ${String(error)} Pending results are retained on this device.`); }
     finally { active = false; await wake?.release().catch(() => {}); wake = undefined; host.lock(false); singleTabLock?.(); singleTabLock = undefined; controls(); }
   });
-  async function requestLog(action: 'recipeCheck' | 'recipeSave' | 'recipeFinish', fields?: Record<string, unknown>) {
-    const bridge = client;
-    if (!connected || !bridge) throw new Error('Connect the Google queue before running research or the recipe test.');
-    return requestWithRetry(bridge, action, fields);
-  }
-  return {
-    recipeLog: requestLog,
-    async checkRecipeLog() {
-      const result = await requestLog('recipeCheck');
-      if (!result.ok) throw new Error('The Google queue bridge needs the recipe logging update.');
-    },
-  };
+
 }
 const delay = (ms: number) => new Promise<void>(resolve => window.setTimeout(resolve, ms));
 

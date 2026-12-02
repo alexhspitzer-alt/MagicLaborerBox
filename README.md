@@ -29,7 +29,7 @@ Keep the `Jobs` tab and these headers in their exact order:
 | B | Status | `Ready`, `Working`, `Done`, `Needs review`, `Error`, or `Accepted` |
 | C | Instructions | A narrow task the small model can follow |
 | D | Input | Text data for this job |
-| E | Output format | `json` for strict JSON parsing; otherwise text or a described format |
+| E | Output format | `json` for strict JSON parsing; `research` to run source research, otherwise text |
 | F | Max output tokens | Integer 1–2048; also capped by the selected model |
 | G | Result | Worker output |
 | H | Worker | Claiming device ID |
@@ -99,3 +99,8 @@ A complete Google outage still requires connectivity before any server claim can
 Deploy the updated `google/Code.gs` to the existing Apps Script deployment **before**
 refreshing the worker. The new worker checks recovery protocol version 1 during
 connection and refuses an older bridge rather than silently leaving claims stranded.
+
+
+### Queue research
+
+Add one row per question in **Jobs**. Give it a unique **Job ID**, set **Status** to `Ready`, put `Research question` in **Instructions**, enter the question in **Input**, and set **Output format** to `research`. Leave **Max output tokens** blank. Load a text model, connect to Sheets, and start the worker. The answer, sources and research log appear in **Result**. A search that finds no supporting passage is marked **Needs review**. The **Find sources** form runs a one-off search in the browser.

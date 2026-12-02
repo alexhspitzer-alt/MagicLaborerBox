@@ -1,6 +1,5 @@
 import { research } from './research';
 import { installLaborer } from './laborer';
-import { findRecipes } from './recipe-search';
 import type { Job } from './queue-client';
 import './style.css';
 import { detectDevice } from './device';
@@ -34,11 +33,7 @@ const imageInference = new ImageInference();
 function controls(generating = false) {
   element<HTMLButtonElement>('research-start').disabled = !loaded || mode !== 'text' || busy || laborerLocked;
   ui.controls(loaded, busy || laborerLocked, supported, generating);
-  const recipeStart = element<HTMLButtonElement>('recipe-start');
-  recipeStart.disabled = !loaded || mode !== 'text' || busy || laborerLocked;
-  if (!busy && !element('recipe-trace').hasChildNodes()) {
-    element('recipe-status').textContent = recipeStart.disabled ? 'Load a text model to start.' : '';
-  }
+
 }
 function offlineReadiness() {
   element('offline-status').textContent = appCached && modelCached
@@ -242,75 +237,30 @@ async function generateJob(job: Pick<Job, 'id' | 'instructions' | 'input' | 'max
   } finally { clearInterval(timer); ui.elapsed((performance.now() - start) / 1000); }
 }
 
-const laborer = installLaborer({
+function runResearch(question: string, report: Parameters<typeof research>[2], temperature = 0.5) {
+  return research(question, async (instructions, input, maxTokens) => {
+    let answer = '';
+    await generateJob({ id: 'research', instructions, input, maxTokens }, delta => { answer += delta; }, temperature);
+    return answer;
+  }, report);
+}
+
+installLaborer({
   available: () => supported && loaded && mode === 'text' && !busy,
   lock: value => { laborerLocked = value; controls(); },
-  generate: generateJob,
-});
-
-element('recipe-start').addEventListener('click', async () => {
-  if (!loaded || mode !== 'text' || busy || laborerLocked) return;
-  const input = element<HTMLInputElement>('recipe-query');
-  const query = input.value.trim();
-  const status = element('recipe-status');
-  if (!query) { status.textContent = 'Enter a search query.'; return; }
-  const trace = element('recipe-trace');
-  trace.replaceChildren();
-  busy = true;
-  input.disabled = true;
-  controls();
-  try {
-    await laborer.checkRecipeLog();
-    const recipes = findRecipes(query, (message, page) => {
-      const row = document.createElement('li');
-      row.textContent = message;
-      if (page) {
-        const link = document.createElement('a');
-        link.textContent = page.title;
-        link.href = page.url;
-        link.target = '_blank';
-        link.rel = 'noopener noreferrer';
-        row.append(' · ', link);
-      }
-      trace.append(row);
-      status.textContent = message;
-    });
-    let converted = 0;
-    for await (const recipe of recipes) {
-      status.textContent = `Converting ${recipe.title} to vegan…`;
-      const source = `Ingredients\n${recipe.ingredients}\n\nDirections\n${recipe.directions}`;
-      let conversion = '';
-      const result = await generateJob({
-        id: 'recipe-vegan',
-        instructions: 'Rewrite this recipe as a vegan recipe. Replace every animal-derived ingredient, including optional ones, with a vegan substitute. Keep the original quantities and cooking details where practical and adjust the directions to use the substitutes. Return a complete Ingredients section and numbered Directions. If it is already vegan, keep it as written.',
-        input: source,
-        maxTokens: 768,
-      }, text => { conversion += text; });
-
-      const entry = document.createElement('li');
-      const heading = document.createElement('strong');
-      heading.textContent = `Vegan rewrite · ${recipe.title}${result.finishReason === 'stop' && conversion.trim() ? '' : ' (incomplete)'}`;
-      const output = document.createElement('div');
-      output.style.whiteSpace = 'pre-wrap';
-      output.textContent = conversion.trim() || 'The model returned no recipe.';
-      entry.append(heading, output);
-      trace.append(entry);
-
-      const saved = await laborer.recipeLog('recipeSave', {
-        id: crypto.randomUUID(), title: `Vegan rewrite · ${recipe.title}`, url: recipe.url,
-        query, ingredients: source, explanation: conversion, model: result.model,
-      });
-      if (typeof saved.explanation !== 'string') throw new Error('Sheets did not confirm the saved rewrite.');
-      converted++;
-    }
-    status.textContent = converted ? `Processed ${converted} recipe${converted === 1 ? '' : 's'}. See the rewrites below.` : 'No recipes with both ingredients and directions were found.';
-  } catch (error) {
-    status.textContent = error instanceof Error ? error.message : String(error);
-  } finally {
-    busy = false;
-    input.disabled = false;
-    controls();
-  }
+  async generate(job: Job, onText, temperatureOverride) {
+    if (job.format.trim().toLowerCase() !== 'research') return generateJob(job, onText, temperatureOverride);
+    const question = job.input.trim() || job.instructions.trim();
+    const sources: string[] = [];
+    let finishReason = 'no_evidence';
+    await runResearch(question, entry => {
+      if (entry.url && entry.title) sources.push(`[${sources.length + 1}] ${entry.title} · ${entry.url}`);
+      if (entry.label !== 'Answer and gaps' && entry.label !== 'Result') return;
+      if (entry.label === 'Answer and gaps') finishReason = 'stop';
+      onText([entry.text, ...(sources.length ? ['Sources', ...sources] : [])].join('\n'));
+    }, temperatureOverride);
+    return { finishReason, model: selected };
+  },
 });
 
 element<HTMLFormElement>('research-form').addEventListener('submit', async event => {
@@ -326,19 +276,7 @@ element<HTMLFormElement>('research-form').addEventListener('submit', async event
   field.disabled = true;
   controls();
   try {
-    await laborer.checkRecipeLog();
-    const sources: string[] = [];
-    let model = '';
-    let finalResult = '';
-    await research(question, async (instructions, input, maxTokens) => {
-      status.textContent = 'Running the local model…';
-      let answer = '';
-      const result = await generateJob({ id: 'research', instructions, input, maxTokens }, delta => { answer += delta; }, 0.5);
-      model = result.model;
-      return answer;
-    }, entry => {
-      if (entry.label === 'Answer and gaps' || entry.label === 'Result') finalResult = entry.text;
-      if (entry.url && entry.title) sources.push(`[${sources.length + 1}] ${entry.title} · ${entry.url}`);
+    await runResearch(question, entry => {
       const row = document.createElement('li');
       const heading = document.createElement('strong');
       heading.textContent = entry.label;
@@ -358,13 +296,7 @@ element<HTMLFormElement>('research-form').addEventListener('submit', async event
       trace.append(row);
       status.textContent = entry.label;
     });
-    status.textContent = 'Saving research result to Sheets…';
-    const saved = await laborer.recipeLog('recipeSave', {
-      id: crypto.randomUUID(), query: question, title: 'Research result', url: '',
-      ingredients: sources.join('\n'), explanation: finalResult || 'The model returned no final answer.', model,
-    });
-    if (typeof saved.explanation !== 'string') throw new Error('Sheets did not confirm the saved result.');
-    status.textContent = 'Saved to Sheets · Recipe Test tab.';
+
   } catch (error) {
     status.textContent = error instanceof Error ? error.message : String(error);
   } finally {
