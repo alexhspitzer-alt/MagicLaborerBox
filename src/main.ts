@@ -240,8 +240,8 @@ async function generateJob(job: Pick<Job, 'id' | 'instructions' | 'input' | 'max
 function runResearch(question: string, report: Parameters<typeof research>[2], temperature = 0.5) {
   return research(question, async (instructions, input, maxTokens) => {
     let answer = '';
-    await generateJob({ id: 'research', instructions, input, maxTokens }, delta => { answer += delta; }, temperature);
-    return answer;
+    const { finishReason } = await generateJob({ id: 'research', instructions, input, maxTokens }, delta => { answer += delta; }, temperature);
+    return { text: answer, finishReason };
   }, report);
 }
 
@@ -252,11 +252,9 @@ installLaborer({
     if (job.format.trim().toLowerCase() !== 'research') return generateJob(job, onText, temperatureOverride);
     const question = job.input.trim() || job.instructions.trim();
     const sources: string[] = [];
-    let finishReason = 'no_evidence';
-    await runResearch(question, entry => {
+    const finishReason = await runResearch(question, entry => {
       if (entry.url && entry.title) sources.push(`[${sources.length + 1}] ${entry.title} · ${entry.url}`);
       if (entry.label !== 'Answer and gaps' && entry.label !== 'Result') return;
-      if (entry.label === 'Answer and gaps') finishReason = 'stop';
       onText([entry.text, ...(sources.length ? ['Sources', ...sources] : [])].join('\n'));
     }, temperatureOverride);
     return { finishReason, model: selected };

@@ -200,7 +200,12 @@ export function installLaborer(host: Host) {
         try {
           const result = await host.generate(job, text => { output += text; element('queue-output').textContent = output; }, temperatureOverride);
           finishReason = result.finishReason || ''; model = result.model;
-          if (!output.trim() || finishReason !== 'stop') { resultStatus = 'Needs review'; error = finishReason === 'no_evidence' ? 'No supporting passage was found.' : 'Empty, interrupted or truncated output.'; }
+          if (!output.trim() || finishReason !== 'stop') {
+            resultStatus = 'Needs review';
+            if (finishReason === 'no_evidence') error = 'No supporting passage was found.';
+            else if (finishReason === 'evidence_unconfirmed') error = 'The model did not confirm that the passages support a complete answer.';
+            else error = 'Empty, interrupted or truncated output.';
+          }
           if (job.format.toLowerCase() === 'json') {
             try { JSON.parse(output); } catch { resultStatus = 'Needs review'; error = 'Output is not valid JSON.'; }
           }

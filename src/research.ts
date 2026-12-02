@@ -2,19 +2,26 @@ import { searchSources, sourceGroups, type Source } from './research-sources';
 
 const LOOKUP_LIMIT = 3;
 type Event = { label: string; text: string; title?: string; url?: string };
-type Generate = (instructions: string, input: string, maxTokens: number) => Promise<string>;
+type Generate = (instructions: string, input: string, maxTokens: number) => Promise<{ text: string; finishReason: string | null }>;
 
 function clip(text: string, bytes: number): string {
   return new TextDecoder().decode(new TextEncoder().encode(text).slice(0, bytes)).replace(/\uFFFD$/, '');
 }
 
 function menuReply(reply: string, options: string[]): number {
-  const clean = reply.trim().replace(/^[*_"'`]+|[.!)*_"'`]+$/g, '').trim().toLowerCase();
-  return options.findIndex((label, i) => {
-    const letter = String.fromCharCode(97 + i);
-    return clean === letter || clean === label.toLowerCase() ||
-      clean.replace(/^([a-z])[.):\s-]+/, '$1 ') === letter + ' ' + label.toLowerCase();
-  });
+  const choices = new Set<number>();
+  for (const line of reply.trim().split(/\r?\n/)) {
+    const clean = line.trim()
+      .replace(/^(?:(?:the )?(?:correct answer|answer|letter|choice|option) is|I (?:would |will |might )?(?:choose|pick|select) (?:the )?(?:letter|option)?|I'll (?:choose|pick|select) (?:the )?(?:letter|option)?)\s*:?\s*/i, '')
+      .replace(/^[*_"'`]+|[.!)*_"'`]+$/g, '').trim().toLowerCase();
+    const index = options.findIndex((label, i) => {
+      const letter = String.fromCharCode(97 + i);
+      return clean === letter || clean === label.toLowerCase() ||
+        clean.replace(/^([a-z])(?:[.):\s-]+|["']\s*[:.)-]\s*)/, '$1 ') === letter + ' ' + label.toLowerCase();
+    });
+    if (index >= 0) choices.add(index);
+  }
+  return choices.size === 1 ? [...choices][0] : -1;
 }
 
 // Each option is a literal slice of the source. Selecting it never requires copying a quote.
@@ -37,13 +44,14 @@ function passages(source: Source): string[] {
   return chunks;
 }
 
-export async function research(question: string, generate: Generate, log: (event: Event) => void): Promise<void> {
+export async function research(question: string, generate: Generate, log: (event: Event) => void) {
   const subject = clip(question, 180);
   const notes: string[] = [];
   const trace: string[] = [];
   const cache = new Map<string, Source[]>();
   const read = new Set<string>();
   let feedback = '';
+  let supported = false;
 
   function record(label: string, text: string) {
     trace.push(`${label}: ${text}`);
@@ -54,7 +62,7 @@ export async function research(question: string, generate: Generate, log: (event
     const menu = options.map((option, i) => `${String.fromCharCode(65 + i)}. ${option}`).join('\n');
     for (let attempt = 0; attempt < 2; attempt++) {
       const prompt = instruction + (attempt ? ' Choose exactly one letter from this menu.' : ' Reply with one letter.');
-      const reply = await generate(prompt, `${input}\n${menu}`, 16);
+      const { text: reply } = await generate(prompt, `${input}\n${menu}`, 16);
       const index = menuReply(reply, options);
       record(stage, index < 0 ? `Unrecognized: ${reply}` : `${reply.trim()} → ${options[index]}`);
       if (index >= 0) return index;
@@ -63,7 +71,7 @@ export async function research(question: string, generate: Generate, log: (event
     return -1;
   }
 
-  let need = (await generate('What specific fact would directly answer this question? Give one short research target.', subject, 36)).trim();
+  let need = (await generate('What specific fact would directly answer this question? Give one short research target.', subject, 36)).text.trim();
   record('Research target', need);
   for (let round = 1; round <= LOOKUP_LIMIT; round++) {
     const context = `Question: ${subject}\nWanted: ${clip(need, 100)}\nLast attempt: ${clip(feedback, 115) || 'none'}`;
@@ -73,7 +81,7 @@ export async function research(question: string, generate: Generate, log: (event
     const toolIndex = await choose('Tool', 'Which source is best for the lookup?', context, group.tools.map(tool => tool.label));
     if (toolIndex < 0) continue;
     const tool = group.tools[toolIndex];
-    const raw = await generate(`Write one search input for ${tool.label}. ${tool.hint} Output just the input.`, context, 42);
+    const { text: raw } = await generate(`Write one search input for ${tool.label}. ${tool.hint} Output just the input.`, context, 42);
     const line = raw.match(/^\s*(?:[-*]\s*)?QUERY\s*:\s*(.+)$/im)?.[1] ?? raw.trim();
     const query = line.replace(/^(?:search (?:input|query|terms)|query)\s*:\s*/i, '').replace(/^["“](.*)["”]$/, '$1').trim();
     record('Query proposed', raw);
@@ -124,13 +132,21 @@ export async function research(question: string, generate: Generate, log: (event
     const passage = options[evidence];
     notes.push(`[${notes.length + 1}] ${passage}`);
     log({ label: `Source [${notes.length}]`, title: page.title, url: page.url, text: passage });
-    const review = (await generate('Do the notes establish the answer? Reply DONE if complete. Otherwise name the missing fact to look for next.', `Question: ${subject}\n${notes.join('\n')}`, 40)).trim();
+    const verdict = await generate('Do the passages directly support a complete answer to the question? Reply DONE only if they do. Otherwise name the missing fact to look for next.', `Question: ${subject}\n${notes.join('\n')}`, 40);
+    const review = verdict.text.trim();
     record('Evidence review', review);
-    if (/^done[.!]?$/i.test(review)) break;
+    if (verdict.finishReason === 'stop' && /^done[.!]?$/i.test(review)) {
+      supported = true;
+      break;
+    }
     need = review || need;
     feedback = `Read ${page.title} via ${query}.`;
   }
 
-  const answer = notes.length ? await generate('Answer from the numbered passages. Cite their numbers. If evidence is partial, explain what it establishes and what is missing.', `Question: ${subject}\n${notes.join('\n')}`, 120) : 'No supporting passage was found for this question.';
-  log({ label: notes.length ? 'Answer and gaps' : 'Result', text: [answer, 'Research log', ...trace].join('\n') });
+  const answer = notes.length ? await generate('Answer the question directly in a few sentences using the numbered passages. Cite their numbers. If evidence is partial, explain what is missing.', `Question: ${subject}\n${notes.join('\n')}`, 160) : null;
+  const text = answer?.text.trim() || (answer ? 'The model returned no answer.' : 'No supporting passage was found for this question.');
+  log({ label: notes.length ? 'Answer and gaps' : 'Result', text: [text, 'Research log', ...trace].join('\n') });
+  if (!answer) return 'no_evidence';
+  if (answer.finishReason !== 'stop' || !answer.text.trim()) return answer.finishReason === 'length' ? 'length' : 'incomplete';
+  return supported ? 'stop' : 'evidence_unconfirmed';
 }
