@@ -127,7 +127,7 @@ const tools: Tool[] = [
     const path = `https://api.worldbank.org/v2/country/${encodeURIComponent(country)}/indicator/${encodeURIComponent(indicator)}`;
     const data = await json(path, { format: 'json', mrv: '5' });
     const rows = data[1] ?? [];
-    return rows.length ? [item(rows[0].indicator?.value, `https://data.worldbank.org/indicator/${encodeURIComponent(indicator)}?locations=${encodeURIComponent(country)}`, rows[0].country?.value, recent(rows, row => `${row.date}: ${row.value ?? 'missing'}`))] : [];
+    return rows.length ? [item(rows[0].indicator?.value, `https://data.worldbank.org/indicator/${encodeURIComponent(indicator)}?locations=${encodeURIComponent(country)}`, ...rows.slice(0, 5).map(row => `${row.country?.value || country}, ${row.date}: ${row.indicator?.value || indicator} = ${row.value ?? 'missing'}`))] : [];
   } },
   { id: 'bls', label: 'BLS US jobs prices wages', hint: 'Supply a BLS series ID, e.g. CUUR0000SA0 (US CPI).', async lookup(query) {
     if (!/^[A-Z0-9]{5,30}$/i.test(query)) throw new Error('Supply one BLS series ID.');
@@ -137,9 +137,11 @@ const tools: Tool[] = [
   } },
   { id: 'eurostat', label: 'Eurostat EU statistics', hint: 'DATASET|GEO|YEAR, e.g. demo_pjan|DE|2024 (population).', async lookup(query) {
     const [dataset, geo, year] = fields(query, 3);
-    const data = await json('https://ec.europa.eu/eurostat/api/dissemination/statistics/1.0/data/' + encodeURIComponent(dataset), { geo, time: year, lang: 'en' });
+    const filters: Record<string, string> = { geo, time: year, lang: 'en' };
+    if (dataset === 'demo_pjan') Object.assign(filters, { age: 'TOTAL', sex: 'T' });
+    const data = await json('https://ec.europa.eu/eurostat/api/dissemination/statistics/1.0/data/' + encodeURIComponent(dataset), filters);
     const values = Object.values(data.value ?? {});
-    return values.length ? [item(data.label || dataset, 'https://ec.europa.eu/eurostat/databrowser/view/' + encodeURIComponent(dataset) + '/default/table', `${geo}, ${year}`, values.length === 1 ? values[0] : `${values.length} observations across dimensions. Further filters needed for a single figure.`)] : [];
+    return values.length ? [item(data.label || dataset, 'https://ec.europa.eu/eurostat/databrowser/view/' + encodeURIComponent(dataset) + '/default/table', values.length === 1 ? `${data.dimension?.geo?.category?.label?.[geo] || geo}, ${year}: ${data.label || dataset} = ${values[0]}` : `${values.length} observations across dimensions. Further filters needed for a single figure.`)] : [];
   } },
   { id: 'oecd', label: 'OECD international statistics', hint: 'FLOW|SERIES, e.g. OECD.SDD.NAD,DSD_NAMAIN10@DF_TABLE1,1.0|USA.A.B1GQ.', async lookup(query) {
     const [flow, series] = fields(query, 2);
@@ -161,7 +163,7 @@ const tools: Tool[] = [
     if (forecastUrl.origin !== 'https://api.weather.gov') throw new Error('No NWS forecast endpoint was returned.');
     const data = await json(forecastUrl.href);
     const periods = data.properties?.periods ?? [];
-    return periods.length ? [item(`NWS forecast ${lat}, ${lon}`, forecastUrl.href, recent(periods, row => `${row.name}: ${row.detailedForecast}`))] : [];
+    return periods.length ? [item(`NWS forecast ${lat}, ${lon}`, forecastUrl.href, ...periods.slice(0, 5).map((row: RecordData) => `${row.name} (${String(row.startTime).slice(0, 10)}), ${lat}, ${lon}: ${row.shortForecast}, ${row.temperature} °${row.temperatureUnit}`))] : [];
   } },
   { id: 'openmeteo', label: 'Open-Meteo global weather', hint: 'LAT|LON in decimal degrees, e.g. 35.99|-78.90.', async lookup(query) {
     const [latitude, longitude] = fields(query, 2);
