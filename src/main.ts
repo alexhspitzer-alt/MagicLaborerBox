@@ -333,7 +333,7 @@ element<HTMLFormElement>('research-form').addEventListener('submit', async event
     await research(question, async (instructions, input, maxTokens) => {
       status.textContent = 'Running the local model…';
       let answer = '';
-      const result = await generateJob({ id: 'research', instructions, input, maxTokens }, delta => { answer += delta; });
+      const result = await generateJob({ id: 'research', instructions, input, maxTokens }, delta => { answer += delta; }, 0.5);
       model = result.model;
       return answer;
     }, entry => {
