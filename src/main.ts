@@ -13,6 +13,52 @@ import { textModel } from './text-model';
 import { MODELS, MODEL_ID, CONTEXT_SIZE, MAX_OUTPUT_TOKENS, getModel, type Mode } from './model';
 
 const ui = new UI();
+const chatTemperature = element<HTMLInputElement>('chat-temperature');
+const chatTemperatureKey = 'magic-laborer.chat-temperature.v1';
+try { chatTemperature.value = localStorage.getItem(chatTemperatureKey) ?? ''; }
+catch { /* The setting still works for this page. */ }
+chatTemperature.addEventListener('input', () => {
+  if (!chatTemperature.validity.valid) return;
+  try { localStorage.setItem(chatTemperatureKey, chatTemperature.value); }
+  catch { /* The setting still works for this page. */ }
+});
+
+const cachedModels = element<HTMLDetailsElement>('cached-models');
+let cacheScan = 0;
+async function refreshCachedModels() {
+  if (!cachedModels.open) return;
+  const scan = ++cacheScan;
+  const status = element('cached-models-status');
+  status.textContent = 'Checking this browser’s cache…';
+  status.hidden = false;
+  const checks = await Promise.allSettled(MODELS.map(model =>
+    model.mode === 'text' ? modelCacheInfo(model.id) : imageCacheInfo(model.id)
+  ));
+  if (scan !== cacheScan || !cachedModels.open) return;
+  const ready: HTMLLIElement[] = [];
+  const needed: HTMLLIElement[] = [];
+  MODELS.forEach((model, index) => {
+    const check = checks[index];
+    const item = document.createElement('li');
+    const size = model.cacheMiB >= 1024 ? `${(model.cacheMiB / 1024).toFixed(2)} GiB` : `${model.cacheMiB} MiB`;
+    item.textContent = `${model.name} · ~${size}`;
+    if (check.status === 'rejected') item.textContent += ' · cache status unavailable';
+    (check.status === 'fulfilled' && check.value.complete ? ready : needed).push(item);
+  });
+  for (const [id, items, empty] of [
+    ['cached-models-ready', ready, 'No fully cached models in this browser.'],
+    ['cached-models-needed', needed, 'All models are cached.'],
+  ] as const) {
+    const fallback = document.createElement('li');
+    fallback.textContent = empty;
+    element(id).replaceChildren(...(items.length ? items : [fallback]));
+  }
+  status.hidden = true;
+  element('cached-models-inventory').hidden = false;
+}
+cachedModels.addEventListener('toggle', () => { void refreshCachedModels(); });
+window.addEventListener('focus', () => { void refreshCachedModels(); });
+
 let laborerLocked = false;
 let supported = false, loaded = false, busy = false, appCached = false, modelCached = false;
 let mode: Mode = 'text', selected = MODEL_ID, selectionVersion = 0, stopped = false;
@@ -33,7 +79,8 @@ const imageInference = new ImageInference();
 function controls(generating = false) {
   element<HTMLButtonElement>('research-start').disabled = !loaded || mode !== 'text' || busy || laborerLocked;
   ui.controls(loaded, busy || laborerLocked, supported, generating);
-
+  chatTemperature.disabled = mode !== 'text' || busy || laborerLocked;
+  element('chat-temperature-setting').hidden = mode !== 'text';
 }
 function offlineReadiness() {
   element('offline-status').textContent = appCached && modelCached
@@ -140,13 +187,14 @@ element('load').addEventListener('click', async () => {
   } catch (error) {
     loaded = false; inference.unload(); imageInference.unload();
     ui.error(error); ui.status('Model loading failed. Check free memory and storage, then retry or select another model.');
-  } finally { busy = false; progress.hidden = true; controls(); }
+  } finally { busy = false; progress.hidden = true; controls(); void refreshCachedModels(); }
 });
 
 element<HTMLFormElement>('chat').addEventListener('submit', async event => {
   event.preventDefault();
   const prompt = element<HTMLTextAreaElement>('prompt'); const text = prompt.value.trim();
   if (!text || busy || laborerLocked || !loaded) return;
+  const temperature = mode === 'text' && chatTemperature.value !== '' ? chatTemperature.valueAsNumber : undefined;
   ui.clearError(); stopped = false;
   busy = true; controls(true); ui.status('Generating locally… Slow generations can run as long as they need.');
   element('speed').textContent = 'Measuring…'; prompt.value = '';
@@ -172,7 +220,7 @@ element<HTMLFormElement>('chat').addEventListener('submit', async event => {
       const reason = await inference.generate(input, delta => {
         answer!.content += delta; ui.append(delta);
         if (performance.now() - checkpoint > 1000) { persist(); checkpoint = performance.now(); }
-      }, usage => { element('speed').textContent = `${usage.extra.decode_tokens_per_s.toFixed(2)} tokens/s · ${usage.completion_tokens} tokens`; });
+      }, usage => { element('speed').textContent = `${usage.extra.decode_tokens_per_s.toFixed(2)} tokens/s · ${usage.completion_tokens} tokens`; }, { temperature });
       const model = getModel(selected);
       ui.status(reason === 'length' ? `Reached the response or context limit (${(model.maxOutputTokens ?? MAX_OUTPUT_TOKENS).toLocaleString()} output / ${(model.contextTokens ?? CONTEXT_SIZE).toLocaleString()} total tokens). Continue or start a new chat as needed.` : 'Ready.');
     }
@@ -189,6 +237,7 @@ element<HTMLFormElement>('chat').addEventListener('submit', async event => {
     busy = false; controls(); prompt.focus();
     if (element('speed').textContent === 'Measuring…') element('speed').textContent = 'Unavailable for this generation';
     void refreshStorage();
+    if (mode === 'image') void refreshCachedModels();
   }
 });
 function persist() { try { saveChat(messages); } catch (error) { ui.error(new Error(`Conversation could not be saved: ${String(error)}`)); } }

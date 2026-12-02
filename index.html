@@ -13,6 +13,17 @@
     <section class="panel" aria-label="Device and model">
       <div class="model-picker"><label for="mode-select">Generate<select id="mode-select"><option value="text">Text / chat</option><option value="image">Image / drawing</option></select></label><label for="model-select">Model<select id="model-select"></select></label></div>
       <p id="model-description" class="hint model-description"></p>
+      <details id="cached-models" class="cached-models">
+        <summary>Cached models</summary>
+        <p id="cached-models-status" class="hint" role="status"></p>
+        <div id="cached-models-inventory" hidden>
+          <p class="hint">Approximate disk space for model files. Browser overhead and runtime files can add to these sizes. Both SD Turbo variants share model files.</p>
+          <h3>Ready</h3>
+          <ul id="cached-models-ready"></ul>
+          <h3>Download needed</h3>
+          <ul id="cached-models-needed"></ul>
+        </div>
+      </details>
       <dl class="stats">
         <div><dt>GPU / device</dt><dd id="gpu">Detecting…</dd></div>
         <div><dt>Model</dt><dd id="model"></dd></div>
@@ -58,7 +69,13 @@
     <section class="panel terminal" aria-label="Local chat">
       <div class="terminal-head"><span id="terminal-title">CONVERSATION / LOCAL</span><button id="clear" class="secondary">New chat</button></div>
       <div id="messages" aria-label="Conversation" aria-busy="false"><p class="empty">The box is quiet.<br><span>Load the model, then give it something to think about.</span></p></div>
-      <form id="chat"><label class="sr-only" for="prompt">Message</label><textarea id="prompt" rows="3" placeholder="Talk to the box…" disabled></textarea><div class="composer-bottom"><span class="hint">Enter sends · Shift + Enter adds a line</span><div><button id="stop" class="secondary" type="button" hidden>Stop</button><button id="send" disabled>Send ↗</button></div></div></form>
+      <form id="chat">
+        <div id="chat-temperature-setting" class="chat-temperature">
+          <label for="chat-temperature">Chat temperature override</label>
+          <input id="chat-temperature" type="number" inputmode="decimal" min="0" max="2" step="any" placeholder="Default (0.7)">
+        </div>
+        <label class="sr-only" for="prompt">Message</label><textarea id="prompt" rows="3" placeholder="Talk to the box…" disabled></textarea><div class="composer-bottom"><span class="hint">Enter sends · Shift + Enter adds a line</span><div><button id="stop" class="secondary" type="button" hidden>Stop</button><button id="send" disabled>Send ↗</button></div></div>
+      </form>
     </section>
     <footer>Inference stays on this device. Queue instructions, inputs and results are sent to your Google Sheet. Downloads come from Hugging Face and MLC.<br>Keep this tab visible during long generations. Browser storage can be cleared by your device.</footer>
   </main>

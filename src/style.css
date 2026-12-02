@@ -16,6 +16,13 @@ select:focus-visible{outline:2px solid #dfb36e;outline-offset:3px}select:disable
 .queue input { width: 100%; min-width: 0; padding: .8rem; border: 1px solid #3c514b; border-radius: .4rem; background: #111716; color: #e6eee9; font: inherit; }
 .queue-actions { display: flex; gap: .6rem; flex-wrap: wrap; align-items: center; }
 .queue a { color: #b6dfca; }
+.cached-models { margin: 14px 24px 0; color: #b6dfca; }
+.cached-models summary { cursor: pointer; width: fit-content; }
+.cached-models h3 { margin: .65rem 0 0; font-size: 1rem; }
+.cached-models ul { margin: .5rem 0 0; padding-left: 1.5rem; color: #e4ece8; }
+.chat-temperature { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .75rem; margin-bottom: .75rem; }
+.chat-temperature input { width: 10rem; padding: .4rem .55rem; border: 1px solid #41574a; border-radius: 5px; background: #111b15; color: inherit; font: inherit; }
+@media (max-width: 640px) { .cached-models { margin-inline: 18px; } }
 #queue-temperature { max-width: 15rem; }
 #queue-temperature:invalid { border-color: #bb805a; }
 #queue-temperature-hint { margin: 0 0 .75rem; }

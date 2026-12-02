@@ -62,12 +62,40 @@ test('offline readiness requires every weight shard and runtime artifact', async
   await page.reload();
   await expect(page.locator('#model-cache')).toHaveText('Model cache: incomplete');
   await expect(page.locator('#offline-status')).not.toContainText('Offline ready');
+  const inventory = page.locator('#cached-models');
+  await expect(inventory).not.toHaveAttribute('open', '');
+  await inventory.locator('summary').click();
+  await expect(page.locator('#cached-models-ready')).toHaveText('No fully cached models in this browser.');
+  await expect(page.locator('#cached-models-needed')).toContainText('SmolLM2 360M Instruct · ~196 MiB');
+  await expect(page.locator('#cached-models-needed')).toContainText('Stable Diffusion Turbo · ~2.34 GiB');
   await page.evaluate(async () => {
     await (await caches.open('webllm/model')).put('https://huggingface.co/mlc-ai/SmolLM2-360M-Instruct-q4f32_1-MLC/resolve/main/test-shard.bin', new Response('test-weights'));
   });
   await page.reload();
   await expect(page.locator('#model-cache')).toHaveText('Model cache: complete');
   await expect(page.locator('#offline-status')).toContainText('Offline ready');
+  await expect(inventory).not.toHaveAttribute('open', '');
+  await inventory.locator('summary').click();
+  await expect(page.locator('#cached-models-ready li')).toHaveText(['SmolLM2 360M Instruct · ~196 MiB']);
+  await expect(page.locator('#cached-models-needed')).not.toContainText('SmolLM2 360M Instruct · ~196 MiB');
+});
+
+test('chat temperature is saved locally and stays independent of the queue', async ({ page }) => {
+  await page.goto('./');
+  const chat = page.getByLabel('Chat temperature override');
+  const queue = page.getByLabel('Job temperature override');
+  await chat.fill('0');
+  await queue.fill('1.6');
+  await page.reload();
+  await expect(chat).toHaveValue('0');
+  await expect(queue).toHaveValue('1.6');
+  await page.locator('#mode-select').selectOption('image');
+  await expect(chat).toBeHidden();
+  await page.locator('#mode-select').selectOption('text');
+  await chat.fill('');
+  await page.reload();
+  await expect(chat).toHaveValue('');
+  await expect(queue).toHaveValue('1.6');
 });
 
 test('real model chats offline and reloads with zero remote downloads', async ({ page, context }) => {
