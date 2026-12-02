@@ -127,7 +127,7 @@ const tools: Tool[] = [
     const path = `https://api.worldbank.org/v2/country/${encodeURIComponent(country)}/indicator/${encodeURIComponent(indicator)}`;
     const data = await json(path, { format: 'json', mrv: '5' });
     const rows = data[1] ?? [];
-    return rows.length ? [item(rows[0].indicator?.value, `https://data.worldbank.org/indicator/${encodeURIComponent(indicator)}?locations=${encodeURIComponent(country)}`, ...rows.slice(0, 5).map(row => `${row.country?.value || country}, ${row.date}: ${row.indicator?.value || indicator} = ${row.value ?? 'missing'}`))] : [];
+    return rows.length ? [item(rows[0].indicator?.value, `https://data.worldbank.org/indicator/${encodeURIComponent(indicator)}?locations=${encodeURIComponent(country)}`, ...rows.slice(0, 5).map((row: RecordData) => `${row.country?.value || country}, ${row.date}: ${row.indicator?.value || indicator} = ${row.value ?? 'missing'}`))] : [];
   } },
   { id: 'bls', label: 'BLS US jobs prices wages', hint: 'Supply a BLS series ID, e.g. CUUR0000SA0 (US CPI).', async lookup(query) {
     if (!/^[A-Z0-9]{5,30}$/i.test(query)) throw new Error('Supply one BLS series ID.');
