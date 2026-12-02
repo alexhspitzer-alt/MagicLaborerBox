@@ -39,8 +39,9 @@ function wiki(id: string, label: string, host: string, namespace = '0'): Tool {
     const hits: RecordData[] = results.query?.search ?? [];
     if (results.error) throw new Error(results.error.info || 'MediaWiki request failed.');
     if (!hits.length) return [];
-    const page = await json(base + '/w/api.php', { ...options, pageids: String(hits[0].pageid), prop: 'extracts', exintro: '1', explaintext: '1', exchars: '650' });
-    return hits.map((hit, index) => item(hit.title, base + '/?curid=' + hit.pageid, index === 0 ? page.query?.pages?.[0]?.extract || hit.snippet : hit.snippet));
+    const page = await json(base + '/w/api.php', { ...options, pageids: hits.map(hit => hit.pageid).join('|'), prop: 'extracts', exintro: '1', explaintext: '1', exchars: '800', exlimit: '5' });
+    const pages: RecordData[] = page.query?.pages ?? [];
+    return hits.map(hit => item(hit.title, base + '/?curid=' + hit.pageid, hit.snippet, pages.find(record => record.pageid === hit.pageid)?.extract));
   } };
 }
 
@@ -178,16 +179,25 @@ const tools: Tool[] = [
   }),
 ];
 
-export const toolMenu = 'Reference: wikipedia,wiktionary,wikibooks,wikisource,wikivoyage,commons,wikidata. Papers: europepmc,pubmed,arxiv,crossref,datacite,dblp. Books/history: openlibrary,gutendex,loc,archive. Stats: worldbank,bls,eurostat,oecd. Earth/weather: usgs,nws,openmeteo. Wildlife: gbif,inaturalist.';
+const groups = [
+  { label: 'Reference, definitions, general knowledge and travel', ids: ['wikipedia', 'wiktionary', 'wikibooks', 'wikisource', 'wikivoyage', 'commons', 'wikidata'] },
+  { label: 'Scientific papers and research datasets', ids: ['europepmc', 'pubmed', 'arxiv', 'crossref', 'datacite', 'dblp'] },
+  { label: 'Books, history and archives', ids: ['openlibrary', 'gutendex', 'loc', 'archive'] },
+  { label: 'Economic and population statistics', ids: ['worldbank', 'bls', 'eurostat', 'oecd'] },
+  { label: 'Weather forecasts and earthquakes', ids: ['nws', 'openmeteo', 'usgs'] },
+  { label: 'Species and wildlife observations', ids: ['gbif', 'inaturalist'] },
+];
 
-export function selectTool(choice: string): Tool | undefined {
-  const id = choice.trim()
-    .replace(/^[\s>*\x60"'-]+/, '')
-    .replace(/^(?:tool|reference|papers|books\/history|stats|earth\/weather|wildlife)\s*:\s*/i, '')
-    .match(/^[\s*\x60"']*([a-z]+)\b/i)?.[1]?.toLowerCase();
-  return tools.find(tool => tool.id === id);
-}
+export const sourceGroups = groups.map(group => ({
+  label: group.label,
+  tools: group.ids.map(id => tools.find(tool => tool.id === id)!),
+}));
 
-export async function lookupSource(tool: Tool, query: string, seen: Set<string>): Promise<Source | undefined> {
-  return (await tool.lookup(query)).find(source => safeSource(source) && !seen.has(source.url + ' ' + source.title));
+export async function searchSources(tool: Tool, query: string, seen: Set<string>): Promise<Source[]> {
+  const used = new Set(seen);
+  return (await tool.lookup(query)).filter(source => {
+    if (!safeSource(source) || used.has(source.url)) return false;
+    used.add(source.url);
+    return true;
+  }).slice(0, 5);
 }

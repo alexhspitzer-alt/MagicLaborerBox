@@ -1,6 +1,6 @@
-import { lookupSource, selectTool, toolMenu, type Source } from './research-sources';
-const LOOKUP_LIMIT = 3;
+import { searchSources, sourceGroups, type Source } from './research-sources';
 
+const LOOKUP_LIMIT = 3;
 type Event = { label: string; text: string; title?: string; url?: string };
 type Generate = (instructions: string, input: string, maxTokens: number) => Promise<string>;
 
@@ -8,87 +8,129 @@ function clip(text: string, bytes: number): string {
   return new TextDecoder().decode(new TextEncoder().encode(text).slice(0, bytes)).replace(/\uFFFD$/, '');
 }
 
+function menuReply(reply: string, options: string[]): number {
+  const clean = reply.trim().replace(/^[*_"'`]+|[.!)*_"'`]+$/g, '').trim().toLowerCase();
+  return options.findIndex((label, i) => {
+    const letter = String.fromCharCode(97 + i);
+    return clean === letter || clean === label.toLowerCase() ||
+      clean.replace(/^([a-z])[.):\s-]+/, '$1 ') === letter + ' ' + label.toLowerCase();
+  });
+}
+
+// Each option is a literal slice of the source. Selecting it never requires copying a quote.
+function passages(source: Source): string[] {
+  let body = source.excerpt;
+  if (body.startsWith(source.title + '. ')) body = body.slice(source.title.length + 2);
+  // Split after sentence boundaries, preserving punctuation and decimal numbers.
+  const sentences = body.split(/(?<=[.!?])\s+(?=[A-Z0-9"'“])/u);
+  const chunks: string[] = [];
+  for (const sentence of sentences) {
+    let rest = sentence.trim();
+    while (rest && chunks.length < 4) {
+      const prefix = clip(rest, 138);
+      const end = prefix.length < rest.length && prefix.lastIndexOf(' ') > 0 ? prefix.lastIndexOf(' ') : prefix.length;
+      chunks.push(rest.slice(0, end));
+      rest = rest.slice(end).trimStart();
+    }
+    if (chunks.length === 4) break;
+  }
+  return chunks;
+}
+
 export async function research(question: string, generate: Generate, log: (event: Event) => void): Promise<void> {
+  const subject = clip(question, 180);
   const notes: string[] = [];
-  const attempts: string[] = [];
-  const failures: string[] = [];
-  const guesses: string[] = [];
+  const trace: string[] = [];
+  const cache = new Map<string, Source[]>();
+  const read = new Set<string>();
+  let feedback = '';
 
-  const seen = new Set<string>();
-  for (let round = 0; round < LOOKUP_LIMIT; round++) {
-    const evidence = notes.join(' ') || 'None yet.';
-    const prior = attempts.join('; ') || 'None.';
-    const feedback = failures[failures.length - 1] || '';
-    const choice = await generate(
-      notes.length
-        ? 'Pick the best tool ID for the next evidence lookup. Reply with the ID only, or DONE if the evidence answers the question.'
-        : 'No useful evidence yet. Pick one tool ID from the list for the next lookup. Reply with that ID only.',
-      `Tools: ${toolMenu}\nQuestion: ${clip(question, 165)}\nEvidence: ${clip(evidence, 120)}\nTried: ${clip(prior, 135)}\nLast problem: ${clip(feedback, 160)}`, 32,
-    );
-    const guess = `Round ${round + 1}: ${JSON.stringify(choice)}`;
-    guesses.push(guess);
-    log({ label: 'Raw tool guess', text: guess });
-    if (notes.length && /^DONE[.!]?$/i.test(choice.trim())) break;
-    const tool = selectTool(choice) ?? selectTool(choice.replace(/^[\s>*_`"']+/, '').replace(/^I (?:would |will )?(?:choose|pick|recommend|use)\s+/i, ''));
-    if (!tool) {
-      const reason = `Round ${round + 1}: unrecognized tool reply ${JSON.stringify(clip(choice, 150))}`;
-      failures.push(reason);
-      log({ label: 'Lookup skipped', text: reason });
-      continue;
-    }
-    log({ label: 'Tool selected', text: tool.label });
-    const plan = await generate(
-      `Write the input to ${tool.id}. ${tool.hint} Output one line containing the query itself. Omit instructions and tool names.`,
-      `Question: ${question}\nEvidence: ${clip(evidence, 215)}\nAlready tried: ${clip(prior, 140)}\nLast problem: ${clip(feedback, 160)}`, 80,
-    );
-    log({ label: 'Plan', text: plan });
-    const query = clip((plan.match(/^\s*(?:[-*]\s*)?QUERY\s*:\s*(.+)$/im)?.[1] ?? (plan.trim().includes('\n') ? '' : plan)).trim().replace(/^(?:search (?:input|query|terms)|query)\s*:\s*/i, '').replace(/^["“](.*)["”]$/, '$1').trim(), 150);
-    const attempt = `${tool.id}: ${query}`;
-    if (!query || attempts.some(previous => previous.replace(/ \(failed\)| \(empty\)$/g, '').toLowerCase() === attempt.toLowerCase())) {
-      const reason = query ? 'This tool and query were already tried.' : 'The model did not supply a single query.';
-      failures.push(`${tool.label}: ${reason}`);
-      log({ label: 'Lookup skipped', text: reason });
-      continue;
-    }
-    attempts.push(attempt);
-    log({ label: `Searching ${tool.label}`, text: query });
+  function record(label: string, text: string) {
+    trace.push(`${label}: ${text}`);
+    log({ label, text });
+  }
 
-    let page: Source | undefined;
-    try {
-      page = await lookupSource(tool, query, seen);
-    } catch (error) {
-      attempts[attempts.length - 1] += ' (failed)';
-      const reason = `${tool.label}: ${error instanceof Error ? error.message : String(error)}`;
-      failures.push(reason);
-      log({ label: 'Lookup failed', text: reason });
+  async function choose(stage: string, instruction: string, input: string, options: string[]): Promise<number> {
+    const menu = options.map((option, i) => `${String.fromCharCode(65 + i)}. ${option}`).join('\n');
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const prompt = instruction + (attempt ? ' Choose exactly one letter from this menu.' : ' Reply with one letter.');
+      const reply = await generate(prompt, `${input}\n${menu}`, 16);
+      const index = menuReply(reply, options);
+      record(stage, index < 0 ? `Unrecognized: ${reply}` : `${reply.trim()} → ${options[index]}`);
+      if (index >= 0) return index;
+    }
+    feedback = `Could not select one option for ${stage}.`;
+    return -1;
+  }
+
+  let need = (await generate('What specific fact would directly answer this question? Give one short research target.', subject, 36)).trim();
+  record('Research target', need);
+  for (let round = 1; round <= LOOKUP_LIMIT; round++) {
+    const context = `Question: ${subject}\nWanted: ${clip(need, 100)}\nLast attempt: ${clip(feedback, 115) || 'none'}`;
+    const groupIndex = await choose(`Round ${round} · source family`, 'Where would you look for this fact?', context, sourceGroups.map(group => group.label));
+    if (groupIndex < 0) continue;
+    const group = sourceGroups[groupIndex];
+    const toolIndex = await choose('Tool', 'Which source is best for the lookup?', context, group.tools.map(tool => tool.label));
+    if (toolIndex < 0) continue;
+    const tool = group.tools[toolIndex];
+    const raw = await generate(`Write one search input for ${tool.label}. ${tool.hint} Output just the input.`, context, 42);
+    const line = raw.match(/^\s*(?:[-*]\s*)?QUERY\s*:\s*(.+)$/im)?.[1] ?? raw.trim();
+    const query = line.replace(/^(?:search (?:input|query|terms)|query)\s*:\s*/i, '').replace(/^["“](.*)["”]$/, '$1').trim();
+    record('Query proposed', raw);
+    if (!query || query.includes('\n') || query.length > 160) {
+      feedback = 'Query must be one short line. Try more specific terms.';
+      record('Lookup skipped', feedback);
       continue;
     }
-    if (!page) {
-      attempts[attempts.length - 1] += ' (empty)';
-      failures.push(`${tool.label}: no new readable record.`);
-      log({ label: 'Source skipped', text: 'No new readable record was returned.' });
+
+    const key = tool.id + ': ' + query.toLowerCase();
+    let hits = cache.get(key);
+    if (!hits) {
+      record('Searching', tool.id + ': ' + query);
+      try {
+        hits = await searchSources(tool, query, read);
+        cache.set(key, hits);
+      } catch (error) {
+        feedback = `${tool.id}: ${error instanceof Error ? error.message : String(error)}`;
+        record('Lookup failed', feedback);
+        continue;
+      }
+    }
+    const available = hits.filter(hit => !read.has(hit.url));
+    if (!available.length) {
+      feedback = `No new results for ${tool.id}: ${query}. Try a different search.`;
+      record('Lookup skipped', feedback);
       continue;
     }
-    const { url } = page;
-    seen.add(url + ' ' + page.title);
-    const excerpt = clip(page.excerpt, 435);
-    const reply = (await generate('Copy one exact passage from the excerpt that helps answer the question. If none helps, reply NO EVIDENCE.', `Question: ${question}\nTitle: ${page.title}\nExcerpt: ${excerpt}`, 100)).trim();
-    const quoted = Array.from(reply.matchAll(/["“]([^"”]+)["”]/g), match => match[1].trim());
-    const normalize = (value: string) => value.toLowerCase().replace(/\s+/g, ' ').trim();
-    const passage = [reply, ...quoted].find(candidate => candidate && normalize(excerpt).includes(normalize(candidate)));
-    if (!passage || /^no evidence\b/i.test(reply)) {
-      const reason = `${page.title}: no verified evidence passage. Model replied: ${reply}`;
-      failures.push(reason);
-      log({ label: 'Source skipped', text: reason });
+    const titles = available.map(hit => clip(hit.title, 70));
+    const pick = available.length === 1 ? 0 : await choose('Search result', 'Which title is most likely to contain the wanted fact?', `Question: ${subject}\nWanted: ${clip(need, 100)}`, [...titles, 'None look useful']);
+    if (pick < 0) continue;
+    if (pick === available.length) {
+      feedback = `No promising title for ${query}. Try different terms.`;
+      record('Results skipped', feedback);
+      cache.set(key, []);
       continue;
     }
+    const page = available[pick];
+    read.add(page.url);
+    record('Reading', page.title);
+    const options = passages(page);
+    const evidence = await choose('Evidence', 'Which passage supplies evidence for the question?', subject, [...options, 'No relevant passage']);
+    if (evidence < 0 || evidence === options.length) {
+      feedback = `${page.title} yielded no usable passage for ${query}.`;
+      record('Source skipped', feedback);
+      continue;
+    }
+    const passage = options[evidence];
     notes.push(`[${notes.length + 1}] ${passage}`);
-    log({ label: `Source [${notes.length}]`, title: page.title, url, text: passage });
+    log({ label: `Source [${notes.length}]`, title: page.title, url: page.url, text: passage });
+    const review = (await generate('Do the notes establish the answer? Reply DONE if complete. Otherwise name the missing fact to look for next.', `Question: ${subject}\n${notes.join('\n')}`, 40)).trim();
+    record('Evidence review', review);
+    if (/^done[.!]?$/i.test(review)) break;
+    need = review || need;
+    feedback = `Read ${page.title} via ${query}.`;
   }
-  if (!notes.length) {
-    log({ label: 'Result', text: ['No supporting passage was found for this question.', ...failures, 'Queries sent', ...attempts, 'Raw tool guesses', ...guesses].join('\n') });
-    return;
-  }
-  const answer = await generate('Answer the original question using only these notes. Use only citation numbers present in the notes. Check that the notes support the specific conclusion requested. For a ranking, counts or an explicit comparison are needed. State what remains unanswered.', `Question: ${question}\nNotes:\n${notes.join('\n')}`, 180);
-  log({ label: 'Answer and gaps', text: `${answer}\n\nQueries sent\n${attempts.join('\n')}\n\nRaw tool guesses\n${guesses.join('\n')}` });
+
+  const answer = notes.length ? await generate('Answer from the numbered passages. Cite their numbers. If evidence is partial, explain what it establishes and what is missing.', `Question: ${subject}\n${notes.join('\n')}`, 120) : 'No supporting passage was found for this question.';
+  log({ label: notes.length ? 'Answer and gaps' : 'Result', text: [answer, 'Research log', ...trace].join('\n') });
 }
