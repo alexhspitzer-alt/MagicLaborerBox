@@ -110,21 +110,46 @@ export async function research(question: string, generate: Generate, log: (event
     const context = `${targetContext}\nExpected evidence: ${expected}`;
     if (!shortlist.length && eligible.length > 3) {
       const menu = eligible.map(tool => `${tool.id}: ${tool.label}`).join('\n');
+      let reconsidered = false;
       for (let attempt = 0; attempt < 2 && shortlist.length < 3; attempt++) {
         const remaining = 3 - shortlist.length;
         const { text: proposal } = await generate(
           `Recommend ${remaining} distinct tools that could supply the wanted fact. For each, write TOOL_ID: the specific evidence it could return. Use one line per tool.`,
           `Available tools:\n${menu}\n${context}\nAlready shortlisted: ${shortlist.map(candidate => candidate.tool.id).join(', ') || 'none'}`, 100,
         );
+        let alternative: (typeof tools)[number] | undefined;
         for (const line of proposal.split('\n')) {
-          const match = line.match(/^\s*(?:[-*]\s*|\d+[.)]\s*)?([\w-]+)\s*:\s*(\S.*)$/);
-          if (!match) continue;
-          const tool = eligible.find(option => option.id === match[1].toLowerCase());
-          if (!tool || shortlist.some(candidate => candidate.tool === tool)) continue;
-          shortlist.push({ tool, reason: clip(match[2].trim(), 100) });
-          if (shortlist.length === 3) break;
+          const entry = line.trim().replace(/^(?:[-*]\s+|\d+[.)]\s*)/, '')
+            .replace(/^TOOL_ID\s*:\s*/i, '');
+          const colon = entry.indexOf(':');
+          if (colon < 0) continue;
+          const name = entry.slice(0, colon).replace(/[*`]/g, '').trim().toLowerCase();
+          const reason = entry.slice(colon + 1).replace(/^\s*TOOL_ID\s*:\s*/i, '').trim();
+          const tool = tools.find(option => option.id === name || option.label.toLowerCase() === name)
+            ?? (['national weather service', 'national weather service (nws)'].includes(name)
+              ? tools.find(option => option.id === 'nws') : undefined);
+          if (!tool || !reason) continue;
+          if (!eligible.includes(tool)) {
+            alternative ??= tool;
+            continue;
+          }
+          if (shortlist.length < 3 && !shortlist.some(candidate => candidate.tool === tool)) {
+            shortlist.push({ tool, reason: clip(reason, 100) });
+          }
         }
         record('Source proposals', proposal);
+        if (alternative && !reconsidered) {
+          reconsidered = true;
+          const currentType = recordTypes.find(type => type.ids.includes(eligible[0].id))!;
+          const alternativeType = recordTypes.find(type => type.ids.includes(alternative.id))!;
+          const choice = await choose('Record type reconsidered', 'Which record type better matches the original question?',
+            `Question: ${subject}\nOutside recommendation: ${alternative.label}`, [currentType.label, alternativeType.label]);
+          if (choice === 1) {
+            eligible = tools.filter(tool => alternativeType.ids.includes(tool.id));
+            shortlist = [];
+            break;
+          }
+        }
       }
     }
     let tool: (typeof tools)[number];
