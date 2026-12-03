@@ -124,12 +124,31 @@ export async function research(question: string, generate: Generate, log: (event
     record('Reading', page.title);
     const options = passages(page);
     const evidence = await choose('Evidence', 'Which passage supplies evidence for the question?', subject, [...options, 'No relevant passage']);
-    if (evidence < 0 || evidence === options.length) {
+    let passage = options[evidence];
+    if (evidence === options.length && options.length) {
+      const check = async (text: string, depth: number): Promise<string | undefined> => {
+        if (depth === 0) return;
+        const middle = text.indexOf(' ', Math.floor(text.length / 2));
+        if (middle < 24 || text.length - middle < 24) return;
+        const halves = [text.slice(0, middle), text.slice(middle + 1)];
+        const pick = await choose('Evidence retry', 'Which half contains a fact that helps answer the question?', subject, [...halves, 'Neither half']);
+        if (pick === 0 || pick === 1) return halves[pick];
+        if (pick !== halves.length) return;
+        return await check(halves[0], depth - 1) ?? await check(halves[1], depth - 1);
+      };
+      const excerpt = options.join(' ');
+      const recovered = await check(excerpt, 2);
+      if (recovered) {
+        record('Recovered evidence', recovered);
+        // Keep the original passage around the matching text for the final answer.
+        passage = options.find(option => option.includes(recovered) || recovered.includes(option)) ?? recovered;
+      }
+    }
+    if (!passage) {
       feedback = `${page.title} yielded no usable passage for ${query}.`;
       record('Source skipped', feedback);
       continue;
     }
-    const passage = options[evidence];
     notes.push(`[${notes.length + 1}] ${passage}`);
     log({ label: `Source [${notes.length}]`, title: page.title, url: page.url, text: passage });
     const verdict = await generate('Do the passages directly support a complete answer to the question? Reply DONE only if they do. Otherwise name the missing fact to look for next.', `Question: ${subject}\n${notes.join('\n')}`, 40);
