@@ -163,7 +163,16 @@ export async function research(question: string, generate: Generate, log: (event
     feedback = `Read ${page.title} via ${query}.`;
   }
 
-  const answer = notes.length ? await generate('Read the supplied text. Answer in one sentence using its exact facts and cite the passage number. If a fact is missing, say which one.', `${evidenceInput()}\nAnswer from the passages:`, 160) : null;
+  let answer = notes.length ? await generate('Read the supplied text. Answer in one sentence using its exact facts and cite the passage number. If a fact is missing, say which one.', `${evidenceInput()}\nAnswer from the passages:`, 160) : null;
+  if (answer?.finishReason === 'length') {
+    record('Truncated final draft', answer.text);
+    const instruction = supported
+      ? 'Give the answer in at most 20 words. Copy exact names or numbers from the passage. Cite its number.'
+      : 'In at most 20 words, state the missing fact. Use the question and excerpts below.';
+    const retry = await generate(instruction, `${evidenceInput()}\nShort answer:`, 96);
+    record('Short answer retry', retry.finishReason || 'interrupted');
+    if (retry.text.trim()) answer = retry;
+  }
   const text = answer?.text.trim() || (answer ? 'The model returned no answer.' : 'No supporting passage was found for this question.');
   log({ label: notes.length ? 'Answer and gaps' : 'Result', text: [text, 'Research log', ...trace].join('\n') });
   if (!answer) return 'no_evidence';
