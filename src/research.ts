@@ -45,6 +45,7 @@ function passages(source: Source): string[] {
 }
 
 export async function research(question: string, generate: Generate, log: (event: Event) => void) {
+  const evidenceInput = () => `Retrieved passages:\n${notes.join('\n')}\n\nQuestion: ${subject}`;
   const subject = clip(question, 180);
   const notes: string[] = [];
   const trace: string[] = [];
@@ -71,7 +72,7 @@ export async function research(question: string, generate: Generate, log: (event
     return -1;
   }
 
-  let need = (await generate('What specific fact would directly answer this question? Give one short research target.', subject, 36)).text.trim();
+  let need = (await generate('The app will search for you. Name the fact it should look up in one short phrase.', subject, 36)).text.trim();
   record('Research target', need);
   for (let round = 1; round <= LOOKUP_LIMIT; round++) {
     const context = `Question: ${subject}\nWanted: ${clip(need, 100)}\nLast attempt: ${clip(feedback, 115) || 'none'}`;
@@ -81,7 +82,7 @@ export async function research(question: string, generate: Generate, log: (event
     const toolIndex = await choose('Tool', 'Which source is best for the lookup?', context, group.tools.map(tool => tool.label));
     if (toolIndex < 0) continue;
     const tool = group.tools[toolIndex];
-    const { text: raw } = await generate(`Write one search input for ${tool.label}. ${tool.hint} Output just the input.`, context, 42);
+    const { text: raw } = await generate(`The app will send your query to ${tool.label}. ${tool.hint} Output just the input.`, context, 42);
     const line = raw.match(/^\s*(?:[-*]\s*)?QUERY\s*:\s*(.+)$/im)?.[1] ?? raw.trim();
     const query = line.replace(/^(?:search (?:input|query|terms)|query)\s*:\s*/i, '').replace(/^["“](.*)["”]$/, '$1').trim();
     record('Query proposed', raw);
@@ -151,7 +152,7 @@ export async function research(question: string, generate: Generate, log: (event
     }
     notes.push(`[${notes.length + 1}] ${passage}`);
     log({ label: `Source [${notes.length}]`, title: page.title, url: page.url, text: passage });
-    const verdict = await generate('Do the passages directly support a complete answer to the question? Reply DONE only if they do. Otherwise name the missing fact to look for next.', `Question: ${subject}\n${notes.join('\n')}`, 40);
+    const verdict = await generate('Read the retrieved passages. Reply DONE if they answer the whole question. Otherwise name the missing fact.', evidenceInput(), 40);
     const review = verdict.text.trim();
     record('Evidence review', review);
     if (verdict.finishReason === 'stop' && /^done[.!]?$/i.test(review)) {
@@ -162,7 +163,7 @@ export async function research(question: string, generate: Generate, log: (event
     feedback = `Read ${page.title} via ${query}.`;
   }
 
-  const answer = notes.length ? await generate('Answer the question directly in a few sentences using the numbered passages. Cite their numbers. If evidence is partial, explain what is missing.', `Question: ${subject}\n${notes.join('\n')}`, 160) : null;
+  const answer = notes.length ? await generate('Read the supplied text. Answer in one sentence using its exact facts and cite the passage number. If a fact is missing, say which one.', `${evidenceInput()}\nAnswer from the passages:`, 160) : null;
   const text = answer?.text.trim() || (answer ? 'The model returned no answer.' : 'No supporting passage was found for this question.');
   log({ label: notes.length ? 'Answer and gaps' : 'Result', text: [text, 'Research log', ...trace].join('\n') });
   if (!answer) return 'no_evidence';
