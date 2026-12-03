@@ -1,6 +1,15 @@
 import { searchSources, sourceGroups, type Source } from './research-sources';
 
 const LOOKUP_LIMIT = 3;
+const recordTypes = [
+  { label: 'Forecast for a place and date', ids: ['nws', 'openmeteo'] },
+  { label: 'Recorded earthquake with date and magnitude', ids: ['usgs'] },
+  { label: 'Official statistic for a place and period', ids: ['worldbank', 'bls', 'eurostat', 'oecd'] },
+  { label: 'Wild species observation with date and location', ids: ['gbif', 'inaturalist'] },
+  { label: 'Scientific study or research dataset', ids: ['europepmc', 'pubmed', 'arxiv', 'crossref', 'datacite', 'dblp'] },
+  { label: 'Book edition, primary text, or archive record', ids: ['openlibrary', 'gutendex', 'loc', 'archive', 'wikisource'] },
+  { label: 'Definition, background article, or reference entry', ids: ['wikipedia', 'wiktionary', 'wikibooks', 'wikivoyage', 'commons', 'wikidata'] },
+];
 type Event = { label: string; text: string; title?: string; url?: string };
 type Generate = (instructions: string, input: string, maxTokens: number) => Promise<{ text: string; finishReason: string | null }>;
 
@@ -75,14 +84,32 @@ export async function research(question: string, generate: Generate, log: (event
   const tools = sourceGroups.flatMap(group => group.tools);
   let shortlist: { tool: (typeof tools)[number]; reason: string }[] = [];
   let shortlistNeed = '';
+  let eligible = tools;
+  let expected = '';
   let need = (await generate('The app will search for you. Name the fact it should look up in one short phrase.', subject, 36)).text.trim();
   record('Research target', need);
   for (let round = 1; round <= LOOKUP_LIMIT; round++) {
-    const context = `Question: ${subject}\nWanted: ${clip(need, 100)}\nLast attempt: ${clip(feedback, 115) || 'none'}`;
-    if (shortlistNeed !== need || !shortlist.length) {
+    const targetContext = `Question: ${subject}\nWanted: ${clip(need, 100)}\nLast attempt: ${clip(feedback, 115) || 'none'}`;
+    if (shortlistNeed !== need || round === 1) {
       shortlistNeed = need;
       shortlist = [];
-      const menu = sourceGroups.map(group => `${group.label}: ${group.tools.map(tool => tool.id).join(', ')}`).join('\n');
+      const typeIndex = await choose('Record type', 'What kind of record would directly answer the question?', targetContext, recordTypes.map(type => type.label));
+      const type = recordTypes[typeIndex];
+      if (!type) {
+        shortlistNeed = '';
+        continue;
+      }
+      eligible = tools.filter(tool => type.ids.includes(tool.id));
+      const { text: criterion } = await generate(
+        'In one short sentence, say which fields or facts a useful record must contain. Describe the evidence to look for.',
+        `${targetContext}\nRecord type: ${type.label}`, 40,
+      );
+      expected = clip(criterion.trim(), 115);
+      record('Expected evidence', expected);
+    }
+    const context = `${targetContext}\nExpected evidence: ${expected}`;
+    if (!shortlist.length && eligible.length > 3) {
+      const menu = eligible.map(tool => `${tool.id}: ${tool.label}`).join('\n');
       for (let attempt = 0; attempt < 2 && shortlist.length < 3; attempt++) {
         const remaining = 3 - shortlist.length;
         const { text: proposal } = await generate(
@@ -92,7 +119,7 @@ export async function research(question: string, generate: Generate, log: (event
         for (const line of proposal.split('\n')) {
           const match = line.match(/^\s*(?:[-*]\s*|\d+[.)]\s*)?([\w-]+)\s*:\s*(\S.*)$/);
           if (!match) continue;
-          const tool = tools.find(option => option.id === match[1].toLowerCase());
+          const tool = eligible.find(option => option.id === match[1].toLowerCase());
           if (!tool || shortlist.some(candidate => candidate.tool === tool)) continue;
           shortlist.push({ tool, reason: clip(match[2].trim(), 100) });
           if (shortlist.length === 3) break;
@@ -110,12 +137,9 @@ export async function research(question: string, generate: Generate, log: (event
       tool = candidate.tool;
       record('Source selected', tool.label);
     } else {
-      const groupIndex = await choose(`Round ${round} · source family`, 'Where would you look for this fact?', context, sourceGroups.map(group => group.label));
-      if (groupIndex < 0) continue;
-      const group = sourceGroups[groupIndex];
-      const toolIndex = await choose('Tool', 'Which source is best for the lookup?', context, group.tools.map(tool => tool.label));
+      const toolIndex = eligible.length === 1 ? 0 : await choose('Tool', 'Which source can best provide the expected evidence?', context, eligible.map(tool => tool.label));
       if (toolIndex < 0) continue;
-      tool = group.tools[toolIndex];
+      tool = eligible[toolIndex];
     }
     const { text: raw } = await generate(`The app will send your query to ${tool.label}. ${tool.hint} Output just the input.`, context, 42);
     const line = raw.match(/^\s*(?:[-*]\s*)?QUERY\s*:\s*(.+)$/im)?.[1] ?? raw.trim();
