@@ -72,16 +72,51 @@ export async function research(question: string, generate: Generate, log: (event
     return -1;
   }
 
+  const tools = sourceGroups.flatMap(group => group.tools);
+  let shortlist: { tool: (typeof tools)[number]; reason: string }[] = [];
+  let shortlistNeed = '';
   let need = (await generate('The app will search for you. Name the fact it should look up in one short phrase.', subject, 36)).text.trim();
   record('Research target', need);
   for (let round = 1; round <= LOOKUP_LIMIT; round++) {
     const context = `Question: ${subject}\nWanted: ${clip(need, 100)}\nLast attempt: ${clip(feedback, 115) || 'none'}`;
-    const groupIndex = await choose(`Round ${round} · source family`, 'Where would you look for this fact?', context, sourceGroups.map(group => group.label));
-    if (groupIndex < 0) continue;
-    const group = sourceGroups[groupIndex];
-    const toolIndex = await choose('Tool', 'Which source is best for the lookup?', context, group.tools.map(tool => tool.label));
-    if (toolIndex < 0) continue;
-    const tool = group.tools[toolIndex];
+    if (shortlistNeed !== need || !shortlist.length) {
+      shortlistNeed = need;
+      shortlist = [];
+      const menu = sourceGroups.map(group => `${group.label}: ${group.tools.map(tool => tool.id).join(', ')}`).join('\n');
+      for (let attempt = 0; attempt < 2 && shortlist.length < 3; attempt++) {
+        const remaining = 3 - shortlist.length;
+        const { text: proposal } = await generate(
+          `Recommend ${remaining} distinct tools that could supply the wanted fact. For each, write TOOL_ID: the specific evidence it could return. Use one line per tool.`,
+          `Available tools:\n${menu}\n${context}\nAlready shortlisted: ${shortlist.map(candidate => candidate.tool.id).join(', ') || 'none'}`, 100,
+        );
+        for (const line of proposal.split('\n')) {
+          const match = line.match(/^\s*(?:[-*]\s*|\d+[.)]\s*)?([\w-]+)\s*:\s*(\S.*)$/);
+          if (!match) continue;
+          const tool = tools.find(option => option.id === match[1].toLowerCase());
+          if (!tool || shortlist.some(candidate => candidate.tool === tool)) continue;
+          shortlist.push({ tool, reason: clip(match[2].trim(), 100) });
+          if (shortlist.length === 3) break;
+        }
+        record('Source proposals', proposal);
+      }
+    }
+    let tool: (typeof tools)[number];
+    if (shortlist.length) {
+      const choice = shortlist.length === 1 ? 0 : await choose(
+        'Source choice', 'Compare what each source could return. Which is most likely to provide the exact evidence wanted?',
+        context, shortlist.map(candidate => `${candidate.tool.label}: ${candidate.reason}`),
+      );
+      const [candidate] = shortlist.splice(Math.max(0, choice), 1);
+      tool = candidate.tool;
+      record('Source selected', tool.label);
+    } else {
+      const groupIndex = await choose(`Round ${round} · source family`, 'Where would you look for this fact?', context, sourceGroups.map(group => group.label));
+      if (groupIndex < 0) continue;
+      const group = sourceGroups[groupIndex];
+      const toolIndex = await choose('Tool', 'Which source is best for the lookup?', context, group.tools.map(tool => tool.label));
+      if (toolIndex < 0) continue;
+      tool = group.tools[toolIndex];
+    }
     const { text: raw } = await generate(`The app will send your query to ${tool.label}. ${tool.hint} Output just the input.`, context, 42);
     const line = raw.match(/^\s*(?:[-*]\s*)?QUERY\s*:\s*(.+)$/im)?.[1] ?? raw.trim();
     const query = line.replace(/^(?:search (?:input|query|terms)|query)\s*:\s*/i, '').replace(/^["“](.*)["”]$/, '$1').trim();
