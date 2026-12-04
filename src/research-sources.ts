@@ -1,4 +1,8 @@
 export type Source = { title: string; url: string; excerpt: string };
+export class InvalidQuery extends Error {}
+class HttpError extends Error {
+  constructor(readonly status: number) { super(`HTTP ${status}`); }
+}
 type Tool = { id: string; label: string; hint: string; lookup: (query: string) => Promise<Source[]> };
 // The public APIs have unrelated schemas. Each adapter maps only the fields it reads.
 type RecordData = Record<string, any>;
@@ -7,7 +11,7 @@ async function fetchData(endpoint: string, parameters: Record<string, string> = 
   const url = new URL(endpoint);
   for (const [name, value] of Object.entries(parameters)) url.searchParams.set(name, value);
   const response = await fetch(url, { credentials: 'omit', signal: AbortSignal.timeout(15000) });
-  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  if (!response.ok) throw new HttpError(response.status);
   return response;
 }
 
@@ -51,7 +55,7 @@ function keywords(id: string, label: string, lookup: Tool['lookup']): Tool {
 
 function fields(query: string, count: number): string[] {
   const parts = query.split('|').map(field => field.trim());
-  if (parts.length !== count || parts.some(field => !field)) throw new Error('Use the tool’s pipe-separated query format.');
+  if (parts.length !== count || parts.some(field => !field)) throw new InvalidQuery('Use the tool’s pipe-separated query format.');
   return parts;
 }
 
@@ -130,7 +134,7 @@ const tools: Tool[] = [
     return rows.length ? [item(rows[0].indicator?.value, `https://data.worldbank.org/indicator/${encodeURIComponent(indicator)}?locations=${encodeURIComponent(country)}`, ...rows.slice(0, 5).map((row: RecordData) => `${row.country?.value || country}, ${row.date}: ${row.indicator?.value || indicator} = ${row.value ?? 'missing'}`))] : [];
   } },
   { id: 'bls', label: 'BLS US jobs prices wages', hint: 'Supply a BLS series ID, e.g. CUUR0000SA0 (US CPI).', async lookup(query) {
-    if (!/^[A-Z0-9]{5,30}$/i.test(query)) throw new Error('Supply one BLS series ID.');
+    if (!/^[A-Z0-9]{5,30}$/i.test(query)) throw new InvalidQuery('Supply one BLS series ID.');
     const data = await json('https://api.bls.gov/publicAPI/v1/timeseries/data/' + query);
     const rows = data.Results?.series?.[0]?.data ?? [];
     return rows.length ? [item('BLS series ' + query, 'https://data.bls.gov/timeseries/' + query, recent(rows, row => `${row.year} ${row.periodName}: ${row.value}`))] : [];
@@ -139,7 +143,12 @@ const tools: Tool[] = [
     const [dataset, geo, year] = fields(query, 3);
     const filters: Record<string, string> = { geo, time: year, lang: 'en' };
     if (dataset === 'demo_pjan') Object.assign(filters, { age: 'TOTAL', sex: 'T' });
-    const data = await json('https://ec.europa.eu/eurostat/api/dissemination/statistics/1.0/data/' + encodeURIComponent(dataset), filters);
+    const data = await json('https://ec.europa.eu/eurostat/api/dissemination/statistics/1.0/data/' + encodeURIComponent(dataset), filters).catch(error => {
+      if (error instanceof HttpError && [400, 404, 422].includes(error.status)) {
+        throw new InvalidQuery('Eurostat rejected the dataset or filters. Check the dataset ID, geography code, and year.');
+      }
+      throw error;
+    });
     const values = Object.values(data.value ?? {});
     return values.length ? [item(data.label || dataset, 'https://ec.europa.eu/eurostat/databrowser/view/' + encodeURIComponent(dataset) + '/default/table', values.length === 1 ? `${data.dimension?.geo?.category?.label?.[geo] || geo}, ${year}: ${data.label || dataset} = ${values[0]}` : `${values.length} observations across dimensions. Further filters needed for a single figure.`)] : [];
   } },
@@ -157,7 +166,7 @@ const tools: Tool[] = [
   } },
   { id: 'nws', label: 'NWS US forecasts', hint: 'LAT|LON in decimal degrees for a US location, e.g. 35.99|-78.90.', async lookup(query) {
     const [lat, lon] = fields(query, 2);
-    if (![lat, lon].every(value => /^-?\d+(\.\d+)?$/.test(value))) throw new Error('Supply numeric coordinates.');
+    if (![lat, lon].every(value => /^-?\d+(\.\d+)?$/.test(value))) throw new InvalidQuery('Supply numeric coordinates.');
     const point = await json(`https://api.weather.gov/points/${lat},${lon}`);
     const forecastUrl = new URL(point.properties?.forecast);
     if (forecastUrl.origin !== 'https://api.weather.gov') throw new Error('No NWS forecast endpoint was returned.');

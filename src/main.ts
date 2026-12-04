@@ -286,12 +286,12 @@ async function generateJob(job: Pick<Job, 'id' | 'instructions' | 'input' | 'max
   } finally { clearInterval(timer); ui.elapsed((performance.now() - start) / 1000); }
 }
 
-function runResearch(question: string, report: Parameters<typeof research>[2], temperature = 0.5) {
+function runResearch(question: string, report: Parameters<typeof research>[2], temperature = 0.5, checkpoint?: Parameters<typeof research>[3]) {
   return research(question, async (instructions, input, maxTokens) => {
     let answer = '';
     const { finishReason } = await generateJob({ id: 'research', instructions, input, maxTokens }, delta => { answer += delta; }, temperature);
     return { text: answer, finishReason };
-  }, report);
+  }, report, checkpoint);
 }
 
 installLaborer({
@@ -300,12 +300,29 @@ installLaborer({
   async generate(job: Job, onText, temperatureOverride) {
     if (job.format.trim().toLowerCase() !== 'research') return generateJob(job, onText, temperatureOverride);
     const question = job.input.trim() || job.instructions.trim();
+    // The queue recovers the same lease after a reload. Replay completed research steps for that lease.
+    const storageKey = 'magic-laborer.research-checkpoint.v1';
+    const identity = JSON.stringify([job.id, job.lease, selected, question, temperatureOverride]);
+    let steps: Record<string, unknown> = {};
+    try {
+      const saved = JSON.parse(localStorage.getItem(storageKey) || 'null');
+      if (saved?.identity === identity && saved.steps) steps = saved.steps;
+    } catch { /* Start fresh when storage is unavailable. */ }
+    async function checkpoint<T>(step: string, run: () => Promise<T>): Promise<T> {
+      if (Object.hasOwn(steps, step)) return steps[step] as T;
+      const result = await run();
+      steps[step] = result;
+      try {
+        localStorage.setItem(storageKey, JSON.stringify({ identity, steps }));
+      } catch { /* The result can still be completed and submitted. */ }
+      return result;
+    }
     const sources: string[] = [];
     const finishReason = await runResearch(question, entry => {
       if (entry.url && entry.title) sources.push(`[${sources.length + 1}] ${entry.title} · ${entry.url}`);
       if (entry.label !== 'Answer and gaps' && entry.label !== 'Result') return;
       onText([entry.text, ...(sources.length ? ['Sources', ...sources] : [])].join('\n'));
-    }, temperatureOverride);
+    }, temperatureOverride, checkpoint);
     return { finishReason, model: selected };
   },
 });

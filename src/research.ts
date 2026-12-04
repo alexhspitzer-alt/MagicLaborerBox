@@ -1,6 +1,7 @@
-import { searchSources, sourceGroups, type Source } from './research-sources';
+import { InvalidQuery, searchSources, sourceGroups, type Source } from './research-sources';
 
 const LOOKUP_LIMIT = 3;
+const QUERY_ATTEMPTS = 2;
 const recordTypes = [
   { label: 'Forecast for a place and date', ids: ['nws', 'openmeteo'] },
   { label: 'Recorded earthquake with date and magnitude', ids: ['usgs'] },
@@ -53,12 +54,17 @@ function passages(source: Source): string[] {
   return chunks;
 }
 
-export async function research(question: string, generate: Generate, log: (event: Event) => void) {
+export async function research(question: string, generate: Generate, log: (event: Event) => void, checkpoint?: <T>(step: string, run: () => Promise<T>) => Promise<T>) {
+  let generationStep = 0;
+  const ask: Generate = (instructions, input, maxTokens) => {
+    const step = JSON.stringify(['model', generationStep++, instructions, input, maxTokens]);
+    const run = () => generate(instructions, input, maxTokens);
+    return checkpoint ? checkpoint(step, run) : run();
+  };
   const evidenceInput = () => `Retrieved passages:\n${notes.join('\n')}\n\nQuestion: ${subject}`;
   const subject = clip(question, 180);
   const notes: string[] = [];
   const trace: string[] = [];
-  const cache = new Map<string, Source[]>();
   const read = new Set<string>();
   let feedback = '';
   let supported = false;
@@ -72,7 +78,7 @@ export async function research(question: string, generate: Generate, log: (event
     const menu = options.map((option, i) => `${String.fromCharCode(65 + i)}. ${option}`).join('\n');
     for (let attempt = 0; attempt < 2; attempt++) {
       const prompt = instruction + (attempt ? ' Choose exactly one letter from this menu.' : ' Reply with one letter.');
-      const { text: reply } = await generate(prompt, `${input}\n${menu}`, 16);
+      const { text: reply } = await ask(prompt, `${input}\n${menu}`, 16);
       const index = menuReply(reply, options);
       record(stage, index < 0 ? `Unrecognized: ${reply}` : `${reply.trim()} → ${options[index]}`);
       if (index >= 0) return index;
@@ -84,23 +90,27 @@ export async function research(question: string, generate: Generate, log: (event
   const tools = sourceGroups.flatMap(group => group.tools);
   let shortlist: { tool: (typeof tools)[number]; reason: string }[] = [];
   let shortlistNeed = '';
+  const triedSources = new Set<string>();
   let eligible = tools;
   let expected = '';
-  let need = (await generate('The app will search for you. Name the fact it should look up in one short phrase.', subject, 36)).text.trim();
+  let need = (await ask('The app will search for you. Name the fact it should look up in one short phrase.', subject, 36)).text.trim();
   record('Research target', need);
   for (let round = 1; round <= LOOKUP_LIMIT; round++) {
     const targetContext = `Question: ${subject}\nWanted: ${clip(need, 100)}\nLast attempt: ${clip(feedback, 115) || 'none'}`;
-    if (shortlistNeed !== need || round === 1) {
+    const remainingTools = tools.filter(tool => !triedSources.has(tool.id));
+    eligible = eligible.filter(tool => !triedSources.has(tool.id));
+    if (shortlistNeed !== need || round === 1 || !eligible.length) {
       shortlistNeed = need;
       shortlist = [];
-      const typeIndex = await choose('Record type', 'What kind of record would directly answer the question?', targetContext, recordTypes.map(type => type.label));
-      const type = recordTypes[typeIndex];
+      const availableTypes = recordTypes.filter(type => remainingTools.some(tool => type.ids.includes(tool.id)));
+      const typeIndex = await choose('Record type', 'What kind of record would directly answer the question?', targetContext, availableTypes.map(type => type.label));
+      const type = availableTypes[typeIndex];
       if (!type) {
         shortlistNeed = '';
         continue;
       }
-      eligible = tools.filter(tool => type.ids.includes(tool.id));
-      const { text: criterion } = await generate(
+      eligible = remainingTools.filter(tool => type.ids.includes(tool.id));
+      const { text: criterion } = await ask(
         'In one short sentence, say which fields or facts a useful record must contain. Describe the evidence to look for.',
         `${targetContext}\nRecord type: ${type.label}`, 40,
       );
@@ -113,7 +123,7 @@ export async function research(question: string, generate: Generate, log: (event
       let reconsidered = false;
       for (let attempt = 0; attempt < 2 && shortlist.length < 3; attempt++) {
         const remaining = 3 - shortlist.length;
-        const { text: proposal } = await generate(
+        const { text: proposal } = await ask(
           `Recommend ${remaining} distinct tools that could supply the wanted fact. For each, write TOOL_ID: the specific evidence it could return. Use one line per tool.`,
           `Available tools:\n${menu}\n${context}\nAlready shortlisted: ${shortlist.map(candidate => candidate.tool.id).join(', ') || 'none'}`, 100,
         );
@@ -125,9 +135,9 @@ export async function research(question: string, generate: Generate, log: (event
           if (colon < 0) continue;
           const name = entry.slice(0, colon).replace(/[*`]/g, '').trim().toLowerCase();
           const reason = entry.slice(colon + 1).replace(/^\s*TOOL_ID\s*:\s*/i, '').trim();
-          const tool = tools.find(option => option.id === name || option.label.toLowerCase() === name)
+          const tool = remainingTools.find(option => option.id === name || option.label.toLowerCase() === name)
             ?? (['national weather service', 'national weather service (nws)'].includes(name)
-              ? tools.find(option => option.id === 'nws') : undefined);
+              ? remainingTools.find(option => option.id === 'nws') : undefined);
           if (!tool || !reason) continue;
           if (!eligible.includes(tool)) {
             alternative ??= tool;
@@ -145,7 +155,7 @@ export async function research(question: string, generate: Generate, log: (event
           const choice = await choose('Record type reconsidered', 'Which record type better matches the original question?',
             `Question: ${subject}\nOutside recommendation: ${alternative.label}`, [currentType.label, alternativeType.label]);
           if (choice === 1) {
-            eligible = tools.filter(tool => alternativeType.ids.includes(tool.id));
+            eligible = remainingTools.filter(tool => alternativeType.ids.includes(tool.id));
             shortlist = [];
             break;
           }
@@ -166,42 +176,62 @@ export async function research(question: string, generate: Generate, log: (event
       if (toolIndex < 0) continue;
       tool = eligible[toolIndex];
     }
-    const { text: raw } = await generate(`The app will send your query to ${tool.label}. ${tool.hint} Output just the input.`, context, 42);
-    const line = raw.match(/^\s*(?:[-*]\s*)?QUERY\s*:\s*(.+)$/im)?.[1] ?? raw.trim();
-    const query = line.replace(/^(?:search (?:input|query|terms)|query)\s*:\s*/i, '').replace(/^["“](.*)["”]$/, '$1').trim();
-    record('Query proposed', raw);
-    if (!query || query.includes('\n') || query.length > 160) {
-      feedback = 'Query must be one short line. Try more specific terms.';
-      record('Lookup skipped', feedback);
-      continue;
-    }
-
-    const key = tool.id + ': ' + query.toLowerCase();
-    let hits = cache.get(key);
-    if (!hits) {
-      record('Searching', tool.id + ': ' + query);
+    triedSources.add(tool.id);
+    let query = '';
+    let queryError = '';
+    let available: Source[] = [];
+    const attemptedQueries = new Set<string>();
+    for (let attempt = 0; attempt < QUERY_ATTEMPTS; attempt++) {
+      const retry = queryError ? `\nRejected query: ${clip(query, 160)}\nProblem: ${queryError}\nWrite a different query for the same source.` : '';
+      const { text: raw } = await ask(`The app will send your query to ${tool.label}. ${tool.hint} Output just the input.`, context + retry, 42);
+      const line = raw.match(/^\s*(?:[-*]\s*)?QUERY\s*:\s*(.+)$/im)?.[1] ?? raw.trim();
+      query = line.replace(/^(?:search (?:input|query|terms)|query)\s*:\s*/i, '').replace(/^["“](.*)["”]$/, '$1').trim();
+      record('Query proposed', raw);
+      const key = JSON.stringify(['lookup', tool.id, query]);
       try {
-        hits = await searchSources(tool, query, read);
-        cache.set(key, hits);
+        if (!query || /[\r\n]/.test(query) || query.length > 160) {
+          throw new InvalidQuery('Query must be one short line.');
+        }
+        if (attemptedQueries.has(query.toLowerCase())) {
+          throw new InvalidQuery('The retry repeated the rejected query.');
+        }
+        attemptedQueries.add(query.toLowerCase());
+        record('Searching', tool.id + ': ' + query);
+        const run = async () => {
+          try {
+            return { hits: await searchSources(tool, query, read), error: '', invalid: false };
+          } catch (error) {
+            return { hits: [], error: error instanceof Error ? error.message : String(error), invalid: error instanceof InvalidQuery };
+          }
+        };
+        const result = checkpoint ? await checkpoint(key, run) : await run();
+        if (result.invalid) throw new InvalidQuery(result.error);
+        if (result.error) throw new Error(result.error);
+        available = result.hits.filter(hit => !read.has(hit.url));
+        if (!available.length) {
+          feedback = `No new results from ${tool.label}. Try a different source.`;
+          record('Lookup skipped', feedback);
+        }
+        break;
       } catch (error) {
-        feedback = `${tool.id}: ${error instanceof Error ? error.message : String(error)}`;
+        if (error instanceof InvalidQuery) {
+          queryError = error.message;
+          feedback = `${tool.label}: ${queryError}`;
+          record('Invalid query', feedback);
+          continue;
+        }
+        feedback = `${tool.label}: ${error instanceof Error ? error.message : String(error)}`;
         record('Lookup failed', feedback);
-        continue;
+        break;
       }
     }
-    const available = hits.filter(hit => !read.has(hit.url));
-    if (!available.length) {
-      feedback = `No new results for ${tool.id}: ${query}. Try a different search.`;
-      record('Lookup skipped', feedback);
-      continue;
-    }
+    if (!available.length) continue;
     const titles = available.map(hit => clip(hit.title, 70));
     const pick = available.length === 1 ? 0 : await choose('Search result', 'Which title is most likely to contain the wanted fact?', `Question: ${subject}\nWanted: ${clip(need, 100)}`, [...titles, 'None look useful']);
     if (pick < 0) continue;
     if (pick === available.length) {
-      feedback = `No promising title for ${query}. Try different terms.`;
+      feedback = `No promising title for ${query}. Try a different source.`;
       record('Results skipped', feedback);
-      cache.set(key, []);
       continue;
     }
     const page = available[pick];
@@ -236,7 +266,7 @@ export async function research(question: string, generate: Generate, log: (event
     }
     notes.push(`[${notes.length + 1}] ${passage}`);
     log({ label: `Source [${notes.length}]`, title: page.title, url: page.url, text: passage });
-    const verdict = await generate('Read the retrieved passages. Reply DONE if they answer the whole question. Otherwise name the missing fact.', evidenceInput(), 40);
+    const verdict = await ask('Read the retrieved passages. Reply DONE if they answer the whole question. Otherwise name the missing fact.', evidenceInput(), 40);
     const review = verdict.text.trim();
     record('Evidence review', review);
     if (verdict.finishReason === 'stop' && /^done[.!]?$/i.test(review)) {
@@ -247,13 +277,13 @@ export async function research(question: string, generate: Generate, log: (event
     feedback = `Read ${page.title} via ${query}.`;
   }
 
-  let answer = notes.length ? await generate('Read the supplied text. Answer in one sentence using its exact facts and cite the passage number. If a fact is missing, say which one.', `${evidenceInput()}\nAnswer from the passages:`, 160) : null;
+  let answer = notes.length ? await ask('Read the supplied text. Answer in one sentence using its exact facts and cite the passage number. If a fact is missing, say which one.', `${evidenceInput()}\nAnswer from the passages:`, 160) : null;
   if (answer?.finishReason === 'length') {
     record('Truncated final draft', answer.text);
     const instruction = supported
       ? 'Give the answer in at most 20 words. Copy exact names or numbers from the passage. Cite its number.'
       : 'In at most 20 words, state the missing fact. Use the question and excerpts below.';
-    const retry = await generate(instruction, `${evidenceInput()}\nShort answer:`, 96);
+    const retry = await ask(instruction, `${evidenceInput()}\nShort answer:`, 96);
     record('Short answer retry', retry.finishReason || 'interrupted');
     if (retry.text.trim()) answer = retry;
   }
