@@ -209,7 +209,8 @@ export function installLaborer(host: Host) {
             finishReason = result.finishReason || ''; model = result.model;
             if (!output.trim() || finishReason !== 'stop') {
               resultStatus = 'Needs review';
-              if (finishReason === 'no_evidence') error = 'No supporting passage was found.';
+              if (finishReason === 'grammar_sampling_error') error = 'The model sampler rejected a token during constrained decoding.';
+              else if (finishReason === 'no_evidence') error = 'No supporting passage was found.';
               else if (finishReason === 'evidence_unconfirmed') error = 'The model did not confirm that the passages support a complete answer.';
               else error = 'Empty, interrupted or truncated output.';
             }
