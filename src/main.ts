@@ -272,10 +272,13 @@ async function generateJob(job: Pick<Job, 'id' | 'instructions' | 'input' | 'max
   const assignedTemperature = temperatureTag ? Number(temperatureTag[1]) : job.id.startsWith('neurobook-') ? 0.9 : comicJob ? 1.1 : 0.1;
   const temperature = temperatureOverride ?? assignedTemperature;
   const instructions = temperatureTag ? job.instructions.slice(temperatureTag[0].length).trim() : job.instructions.trim();
+  // Explicit choices in the job input let prompt order vary independently of grammar order.
+  const useJobChoicePrompt = Boolean(choices && instructions.startsWith('[choice-prompt=explicit]'));
+  const promptInstructions = useJobChoicePrompt ? instructions.slice('[choice-prompt=explicit]'.length).trim() : instructions;
   const jobInput = comicJob ? job.input.trim().slice(0, 140) : job.input.trim();
   const choiceLiterals = choices?.map(choice => JSON.stringify(choice));
-  const choiceInstruction = choiceLiterals ? `Return exactly one of these choices: ${choiceLiterals.join(', ')}.` : '';
-  const input = [instructions, jobInput, choiceInstruction].filter(Boolean).join('\n\n');
+  const choiceInstruction = choiceLiterals && !useJobChoicePrompt ? `Return exactly one of these choices: ${choiceLiterals.join(', ')}.` : '';
+  const input = [promptInstructions, jobInput, choiceInstruction].filter(Boolean).join('\n\n');
   // Conservative byte bound; the runtime tokenizer remains authoritative.
   if (new TextEncoder().encode(input).length + tokens + 128 > limit) throw new Error('Job is too large for this model. Split the input into smaller rows.');
   const start = performance.now();
