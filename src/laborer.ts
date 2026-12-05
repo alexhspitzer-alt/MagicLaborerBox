@@ -8,7 +8,7 @@ const TEMPERATURE = 'magic-laborer.temperature.v1';
 type Result = { jobId: string; lease: string; status: string; result: string; model: string; finishReason: string; error: string; endpoint: string; worker: string };
 type Host = {
   available: () => boolean;
-  generate: (job: Job, onText: (text: string) => void, temperatureOverride?: number) => Promise<{ finishReason: string | null; model: string }>;
+  generate: (job: Job, onText: (text: string) => void, temperatureOverride?: number, choices?: readonly string[]) => Promise<{ finishReason: string | null; model: string }>;
   lock: (locked: boolean) => void;
 };
 export function installLaborer(host: Host) {
@@ -198,16 +198,28 @@ export function installLaborer(host: Host) {
         }, 60000);
         let output = '', error = '', finishReason = '', model = '', resultStatus = 'Done';
         try {
-          const result = await host.generate(job, text => { output += text; element('queue-output').textContent = output; }, temperatureOverride);
-          finishReason = result.finishReason || ''; model = result.model;
-          if (!output.trim() || finishReason !== 'stop') {
+          const format = job.format.trim();
+          const choices = /^choice:/i.test(format) ? format.slice('choice:'.length).split('|').map(choice => choice.trim()) : undefined;
+          if (choices && (choices.length < 2 || new Set(choices).size !== choices.length ||
+              choices.some(choice => !choice || /[\p{Cc}\p{Cs}]/u.test(choice)))) {
             resultStatus = 'Needs review';
-            if (finishReason === 'no_evidence') error = 'No supporting passage was found.';
-            else if (finishReason === 'evidence_unconfirmed') error = 'The model did not confirm that the passages support a complete answer.';
-            else error = 'Empty, interrupted or truncated output.';
-          }
-          if (job.format.toLowerCase() === 'json') {
-            try { JSON.parse(output); } catch { resultStatus = 'Needs review'; error = 'Output is not valid JSON.'; }
+            error = 'Use choice:A|B with two or more distinct, nonempty choices on one line.';
+          } else {
+            const result = await host.generate(job, text => { output += text; element('queue-output').textContent = output; }, temperatureOverride, choices);
+            finishReason = result.finishReason || ''; model = result.model;
+            if (!output.trim() || finishReason !== 'stop') {
+              resultStatus = 'Needs review';
+              if (finishReason === 'no_evidence') error = 'No supporting passage was found.';
+              else if (finishReason === 'evidence_unconfirmed') error = 'The model did not confirm that the passages support a complete answer.';
+              else error = 'Empty, interrupted or truncated output.';
+            }
+            if (job.format.toLowerCase() === 'json') {
+              try { JSON.parse(output); } catch { resultStatus = 'Needs review'; error = 'Output is not valid JSON.'; }
+            }
+            if (choices && resultStatus === 'Done' && !choices.includes(output)) {
+              resultStatus = 'Needs review';
+              error = 'Output is not one of the allowed choices.';
+            }
           }
           if (lostLease) { resultStatus = 'Needs review'; error = 'The job lease was lost during generation.'; }
         } catch (failure) { resultStatus = 'Error'; error = String(failure); pauseRequested = true; }
