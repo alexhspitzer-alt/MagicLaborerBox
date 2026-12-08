@@ -1,4 +1,4 @@
-import { research } from './research';
+import { research, constrainedResearch } from './research';
 import { installLaborer } from './laborer';
 import type { Job } from './queue-client';
 import './style.css';
@@ -298,10 +298,10 @@ async function generateJob(job: Pick<Job, 'id' | 'instructions' | 'input' | 'max
   } finally { clearInterval(timer); ui.elapsed((performance.now() - start) / 1000); }
 }
 
-function runResearch(question: string, report: Parameters<typeof research>[2], temperature = 0.5, checkpoint?: Parameters<typeof research>[3]) {
-  return research(question, async (instructions, input, maxTokens) => {
+function runResearch(question: string, report: Parameters<typeof research>[2], temperature = 0.5, checkpoint?: Parameters<typeof research>[3], constrained = false) {
+  return (constrained ? constrainedResearch : research)(question, async (instructions, input, maxTokens, choices) => {
     let answer = '';
-    const { finishReason } = await generateJob({ id: 'research', instructions, input, maxTokens }, delta => { answer += delta; }, temperature);
+    const { finishReason } = await generateJob({ id: 'research', instructions, input, maxTokens }, delta => { answer += delta; }, temperature, choices);
     return { text: answer, finishReason };
   }, report, checkpoint);
 }
@@ -310,7 +310,8 @@ installLaborer({
   available: () => supported && loaded && mode === 'text' && !busy,
   lock: value => { laborerLocked = value; controls(); },
   async generate(job: Job, onText, temperatureOverride, choices) {
-    if (job.format.trim().toLowerCase() !== 'research') return generateJob(job, onText, temperatureOverride, choices);
+    const format = job.format.trim().toLowerCase();
+    if (format !== 'research' && format !== 'research-constrained') return generateJob(job, onText, temperatureOverride, choices);
     const question = job.input.trim() || job.instructions.trim();
     // The queue recovers the same lease after a reload. Replay completed research steps for that lease.
     const storageKey = 'magic-laborer.research-checkpoint.v1';
@@ -334,7 +335,7 @@ installLaborer({
       if (entry.url && entry.title) sources.push(`[${sources.length + 1}] ${entry.title} · ${entry.url}`);
       if (entry.label !== 'Answer and gaps' && entry.label !== 'Result') return;
       onText([entry.text, ...(sources.length ? ['Sources', ...sources] : [])].join('\n'));
-    }, temperatureOverride, checkpoint);
+    }, temperatureOverride, checkpoint, format === 'research-constrained');
     return { finishReason, model: selected };
   },
 });
