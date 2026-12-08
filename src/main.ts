@@ -285,14 +285,16 @@ async function generateJob(job: Pick<Job, 'id' | 'instructions' | 'input' | 'max
   const start = performance.now();
   const timer = window.setInterval(() => ui.elapsed((performance.now() - start) / 1000), 250);
   try {
+    let scores: string | undefined;
     const grammar = choiceLiterals ? `root ::= ${choiceLiterals.join(' | ')}` : undefined;
     const finishReason = await inference.generate([{ role: 'user', content: input }], onText,
       usage => { element('speed').textContent = `${usage.extra.decode_tokens_per_s.toFixed(2)} tokens/s · ${usage.completion_tokens} tokens`; },
       {
         system: null, maxTokens: tokens, temperature,
+        onScores: value => { scores = value; },
         responseFormat: grammar ? { type: 'grammar', grammar } : undefined,
       });
-    return { finishReason, model: selected };
+    return { finishReason, model: selected, scores };
   } finally { clearInterval(timer); ui.elapsed((performance.now() - start) / 1000); }
 }
 
