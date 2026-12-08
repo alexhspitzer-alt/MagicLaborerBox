@@ -12,7 +12,7 @@ const recordTypes = [
   { label: 'Definition, background article, or reference entry', ids: ['wikipedia', 'wiktionary', 'wikibooks', 'wikivoyage', 'commons', 'wikidata'] },
 ];
 type Event = { label: string; text: string; title?: string; url?: string };
-type Generate = (instructions: string, input: string, maxTokens: number) => Promise<{ text: string; finishReason: string | null }>;
+type Generate = (instructions: string, input: string, maxTokens: number, choices?: string[]) => Promise<{ text: string; finishReason: string | null }>;
 
 function clip(text: string, bytes: number): string {
   return new TextDecoder().decode(new TextEncoder().encode(text).slice(0, bytes)).replace(/\uFFFD$/, '');
@@ -292,4 +292,88 @@ export async function research(question: string, generate: Generate, log: (event
   if (!answer) return 'no_evidence';
   if (answer.finishReason !== 'stop' || !answer.text.trim()) return answer.finishReason === 'length' ? 'length' : 'incomplete';
   return supported ? 'stop' : 'evidence_unconfirmed';
+}
+
+export async function constrainedResearch(question: string, generate: Generate, log: (event: Event) => void, checkpoint?: <T>(step: string, run: () => Promise<T>) => Promise<T>) {
+  const trace: string[] = [];
+  const subject = clip(question, 360);
+  function record(label: string, text: string) {
+    trace.push(`${label}: ${text}`);
+    log({ label, text });
+  }
+  function cached<T>(key: unknown[], run: () => Promise<T>) {
+    return checkpoint ? checkpoint(JSON.stringify(['constrained-v1', ...key]), run) : run();
+  }
+  async function ask(stage: string, prompt: string, input: string, choices?: string[]) {
+    const reply = await cached([stage, prompt, input, choices], () =>
+      generate(prompt, `Question: ${subject}\n${input}`, choices ? 24 : 96, choices));
+    const value = reply.text.trim();
+    const valid = reply.finishReason === 'stop' && value && (!choices || choices.includes(value));
+    record(stage, valid ? value : 'invalid_output');
+    return valid ? value : '';
+  }
+  const review = (stage: string, criteria: string, input: string) =>
+    ask(stage + ' review', criteria, input, ['accept', 'reject']);
+  function finish(answer: string, status: string) {
+    log({ label: 'Result', text: [answer, 'Research log', ...trace].join('\n') });
+    return status;
+  }
+  const scope = await ask('Question', 'Can this be answered by looking up public evidence?', '', ['lookup', 'clarify', 'unsupported']);
+  if (scope !== 'lookup' || await review('Question', 'Is this a specific research question with a clear subject and requested fact?', `Plan: ${scope}`) !== 'accept') {
+    return finish('The question needs clarification or is outside this workflow.', 'no_evidence');
+  }
+
+  const keywords = (text: string) => text.toLowerCase().match(/[a-z]{3,}/g) ?? [];
+  const generic = new Set(['the', 'and', 'for', 'how', 'what', 'which', 'when', 'where', 'does', 'more', 'than', 'much', 'long', 'one']);
+  const anchors = keywords(subject).filter(word => !generic.has(word));
+  const tools = sourceGroups.flatMap(group => group.tools);
+  const remaining = [...tools];
+  const seen = new Set<string>();
+  for (let sourceAttempt = 0; sourceAttempt < 2; sourceAttempt++) {
+    const sourceId = await ask('Source selection', 'Pick the source that can directly answer the question.', remaining.map(tool => `${tool.id}: ${tool.label}`).join('\n'), [...remaining.map(tool => tool.id), 'none']);
+    const tool = remaining.find(candidate => candidate.id === sourceId);
+    if (!tool) break;
+    remaining.splice(remaining.indexOf(tool), 1);
+    if (await review('Source selection', 'Can this source type directly provide the fact requested?', tool.label) !== 'accept') continue;
+
+    const tried = new Set<string>();
+    for (let queryAttempt = 0; queryAttempt < 2; queryAttempt++) {
+      const query = await ask('Query', `Write one short lookup query preserving the subject and the fact requested. ${tool.hint}`, `Source: ${tool.label}\nPrevious queries: ${[...tried].join(' / ')}`);
+      if (!query || query.length > 240 || /[\r\n]/.test(query) || tried.has(query.toLowerCase())) {
+        record('Query validation', 'invalid_or_duplicate');
+        continue;
+      }
+      tried.add(query.toLowerCase());
+      if (anchors.length && !keywords(query).some(word => anchors.includes(word))) {
+        record('Query validation', 'missing_question_terms');
+        continue;
+      }
+      if (await review('Query', 'Does this query identify the subject and seek the exact fact asked for, in the format accepted by this source?', `Source: ${tool.label}. ${tool.hint}\nQuery: ${query}`) !== 'accept') continue;
+      const hits = await cached(['search', tool.id, query, [...seen]], async () => {
+        try { return { pages: await searchSources(tool, query, seen), status: 'searched' }; }
+        catch (error) { return { pages: [] as Source[], status: error instanceof InvalidQuery ? 'invalid_query' : 'fetch_failed' }; }
+      });
+      record('Retrieval', hits.pages.length ? `${hits.pages.length} results` : hits.status === 'searched' ? 'no_results' : hits.status);
+      const sample = hits.pages.slice(0, 3).map((page, index) => ({ page, id: `result_${index + 1}` }));
+      while (sample.length) {
+        const id = await ask('Result selection', 'Pick a result likely to answer the exact question, or none.', sample.map(({ id, page }) => `${id}: ${clip(page.title, 160)}`).join('\n'), [...sample.map(result => result.id), 'none']);
+        const picked = sample.find(result => result.id === id);
+        if (!picked) break;
+        sample.splice(sample.indexOf(picked), 1);
+        const page = picked.page;
+        seen.add(page.url);
+        const context = `Title: ${clip(page.title, 160)}\nExcerpt: ${clip(page.excerpt, 800)}`;
+        if (await review('Result', 'Does this excerpt discuss the exact subject and requested fact?', context) !== 'accept') continue;
+        const verdict = await ask('Evidence', 'Classify only what the excerpt states. Direct means it provides the requested answer.', context, ['direct', 'partial', 'irrelevant', 'conflict']);
+        if (verdict !== 'direct' || await review('Evidence', 'Does the excerpt explicitly support a complete answer including the requested units and scope?', context) !== 'accept') continue;
+        if (await review('Publisher', 'Is this publisher suitable for this specific claim? Reject if the publisher is unclear or unsuitable.', `URL: ${page.url}\n${context}`) !== 'accept') continue;
+        const answer = await ask('Answer', 'Answer in one short sentence based only on the excerpt.', context);
+        if (!answer || await review('Answer', 'Does every factual part of the proposed answer follow from the excerpt and answer the question?', `${context}\nProposed answer: ${clip(answer, 360)}`) !== 'accept') continue;
+        log({ label: 'Accepted evidence', title: page.title, url: page.url, text: page.excerpt });
+        record('Accepted evidence', `${page.title} · ${page.url}\n${clip(page.excerpt, 800)}`);
+        return finish(answer + ' [1]', 'stop');
+      }
+    }
+  }
+  return finish('No complete answer passed evidence review.', 'evidence_unconfirmed');
 }
