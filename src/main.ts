@@ -265,7 +265,6 @@ async function generateJob(job: Pick<Job, 'id' | 'instructions' | 'input' | 'max
   const requestedTokens = Math.floor(job.maxTokens);
   if (!Number.isFinite(requestedTokens) || requestedTokens < 1 || requestedTokens > 2048) throw new Error('Max output tokens must be between 1 and 2048.');
   const model = getModel(selected);
-  const tokens = Math.min(requestedTokens, model.maxOutputTokens ?? MAX_OUTPUT_TOKENS);
   const limit = model.contextTokens ?? CONTEXT_SIZE;
   const comicJob = job.id.startsWith('comic-');
   const temperatureTag = job.instructions.match(/^\[temperature=(0(?:\.\d+)?|1(?:\.\d+)?|2(?:\.0+)?)\]\s*/);
@@ -274,10 +273,14 @@ async function generateJob(job: Pick<Job, 'id' | 'instructions' | 'input' | 'max
   const instructions = temperatureTag ? job.instructions.slice(temperatureTag[0].length).trim() : job.instructions.trim();
   // Explicit choices in the job input let prompt order vary independently of grammar order.
   const evidenceTag = '[choice-prompt=evidence]';
-  const useEvidence = Boolean(choices && instructions.startsWith(evidenceTag));
-  const jobInstructions = useEvidence ? instructions.slice(evidenceTag.length).trim() : instructions;
-  const useJobChoicePrompt = Boolean(choices && instructions.startsWith('[choice-prompt=explicit]'));
-  const promptInstructions = useJobChoicePrompt ? instructions.slice('[choice-prompt=explicit]'.length).trim() : jobInstructions;
+  const directTag = '[choice-mode=direct]';
+  const direct = Boolean(choices && instructions.startsWith(directTag));
+  const useEvidence = Boolean(choices && !direct);
+  const tokens = Math.min(requestedTokens + (useEvidence ? 96 : 0), model.maxOutputTokens ?? MAX_OUTPUT_TOKENS);
+  const jobInstructions = direct ? instructions.slice(directTag.length).trim() :
+    choices && instructions.startsWith(evidenceTag) ? instructions.slice(evidenceTag.length).trim() : instructions;
+  const useJobChoicePrompt = Boolean(choices && jobInstructions.startsWith('[choice-prompt=explicit]'));
+  const promptInstructions = useJobChoicePrompt ? jobInstructions.slice('[choice-prompt=explicit]'.length).trim() : jobInstructions;
   const jobInput = comicJob ? job.input.trim().slice(0, 140) : job.input.trim();
   const choiceLiterals = choices?.map(choice => JSON.stringify(choice));
   const choiceInstruction = choiceLiterals && !useJobChoicePrompt ? `${useEvidence ? 'Allowed final answers' : 'Return exactly one of these choices'}: ${choiceLiterals.join(', ')}.` : '';
