@@ -272,44 +272,26 @@ async function generateJob(job: Pick<Job, 'id' | 'instructions' | 'input' | 'max
   const temperature = temperatureOverride ?? assignedTemperature;
   const instructions = temperatureTag ? job.instructions.slice(temperatureTag[0].length).trim() : job.instructions.trim();
   // Explicit choices in the job input let prompt order vary independently of grammar order.
-  const evidenceTag = '[choice-prompt=evidence]';
-  const directTag = '[choice-mode=direct]';
-  const direct = Boolean(choices && instructions.startsWith(directTag));
-  const useEvidence = Boolean(choices && !direct);
-  const tokens = Math.min(requestedTokens + (useEvidence ? 96 : 0), model.maxOutputTokens ?? MAX_OUTPUT_TOKENS);
-  const jobInstructions = direct ? instructions.slice(directTag.length).trim() :
-    choices && instructions.startsWith(evidenceTag) ? instructions.slice(evidenceTag.length).trim() : instructions;
+  const tokens = Math.min(requestedTokens, model.maxOutputTokens ?? MAX_OUTPUT_TOKENS);
+  const jobInstructions = choices ? instructions.replace(/^\[(?:choice-prompt=evidence|choice-mode=direct)\]\s*/, '') : instructions;
   const useJobChoicePrompt = Boolean(choices && jobInstructions.startsWith('[choice-prompt=explicit]'));
   const promptInstructions = useJobChoicePrompt ? jobInstructions.slice('[choice-prompt=explicit]'.length).trim() : jobInstructions;
   const jobInput = comicJob ? job.input.trim().slice(0, 140) : job.input.trim();
   const choiceLiterals = choices?.map(choice => JSON.stringify(choice));
-  const choiceInstruction = choiceLiterals && !useJobChoicePrompt ? `${useEvidence ? 'Allowed final answers' : 'Return exactly one of these choices'}: ${choiceLiterals.join(', ')}.` : '';
-  const evidenceInstruction = useEvidence ? 'First write one short line comparing the relevant facts. On the next line write Answer: followed by one exact choice.' : '';
-  const input = [promptInstructions, jobInput, choiceInstruction, evidenceInstruction].filter(Boolean).join('\n\n');
+  const choiceInstruction = choiceLiterals && !useJobChoicePrompt ? `Return exactly one of these choices: ${choiceLiterals.join(', ')}.` : '';
+  const input = [promptInstructions, jobInput, choiceInstruction].filter(Boolean).join('\n\n');
   // Conservative byte bound; the runtime tokenizer remains authoritative.
   if (new TextEncoder().encode(input).length + tokens + 128 > limit) throw new Error('Job is too large for this model. Split the input into smaller rows.');
   const start = performance.now();
   const timer = window.setInterval(() => ui.elapsed((performance.now() - start) / 1000), 250);
   try {
-    const answerMarker = '\nAnswer: ';
-    let grammar = choiceLiterals ? `root ::= ${choiceLiterals.join(' | ')}` : undefined;
-    if (useEvidence && choiceLiterals) {
-      grammar = `root ::= [^\\r\\n]{1,160} ${JSON.stringify(answerMarker)} answer\nanswer ::= ${choiceLiterals.join(' | ')}`;
-    }
-    let framedOutput = '';
-    const receive = useEvidence ? (text: string) => { framedOutput += text; } : onText;
-    const finishReason = await inference.generate([{ role: 'user', content: input }], receive,
+    const grammar = choiceLiterals ? `root ::= ${choiceLiterals.join(' | ')}` : undefined;
+    const finishReason = await inference.generate([{ role: 'user', content: input }], onText,
       usage => { element('speed').textContent = `${usage.extra.decode_tokens_per_s.toFixed(2)} tokens/s · ${usage.completion_tokens} tokens`; },
       {
         system: null, maxTokens: tokens, temperature,
         responseFormat: grammar ? { type: 'grammar', grammar } : undefined,
       });
-    if (useEvidence && finishReason === 'stop') {
-      const marker = framedOutput.indexOf(answerMarker);
-      const answer = framedOutput.slice(marker + answerMarker.length);
-      if (marker < 1 || !choices?.includes(answer)) throw new Error('Incomplete constrained evidence response.');
-      onText(answer);
-    }
     return { finishReason, model: selected };
   } finally { clearInterval(timer); ui.elapsed((performance.now() - start) / 1000); }
 }
