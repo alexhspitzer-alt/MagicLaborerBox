@@ -273,23 +273,40 @@ async function generateJob(job: Pick<Job, 'id' | 'instructions' | 'input' | 'max
   const temperature = temperatureOverride ?? assignedTemperature;
   const instructions = temperatureTag ? job.instructions.slice(temperatureTag[0].length).trim() : job.instructions.trim();
   // Explicit choices in the job input let prompt order vary independently of grammar order.
+  const evidenceTag = '[choice-prompt=evidence]';
+  const useEvidence = Boolean(choices && instructions.startsWith(evidenceTag));
+  const jobInstructions = useEvidence ? instructions.slice(evidenceTag.length).trim() : instructions;
   const useJobChoicePrompt = Boolean(choices && instructions.startsWith('[choice-prompt=explicit]'));
-  const promptInstructions = useJobChoicePrompt ? instructions.slice('[choice-prompt=explicit]'.length).trim() : instructions;
+  const promptInstructions = useJobChoicePrompt ? instructions.slice('[choice-prompt=explicit]'.length).trim() : jobInstructions;
   const jobInput = comicJob ? job.input.trim().slice(0, 140) : job.input.trim();
   const choiceLiterals = choices?.map(choice => JSON.stringify(choice));
-  const choiceInstruction = choiceLiterals && !useJobChoicePrompt ? `Return exactly one of these choices: ${choiceLiterals.join(', ')}.` : '';
-  const input = [promptInstructions, jobInput, choiceInstruction].filter(Boolean).join('\n\n');
+  const choiceInstruction = choiceLiterals && !useJobChoicePrompt ? `${useEvidence ? 'Allowed final answers' : 'Return exactly one of these choices'}: ${choiceLiterals.join(', ')}.` : '';
+  const evidenceInstruction = useEvidence ? 'First write one short line comparing the relevant facts. On the next line write Answer: followed by one exact choice.' : '';
+  const input = [promptInstructions, jobInput, choiceInstruction, evidenceInstruction].filter(Boolean).join('\n\n');
   // Conservative byte bound; the runtime tokenizer remains authoritative.
   if (new TextEncoder().encode(input).length + tokens + 128 > limit) throw new Error('Job is too large for this model. Split the input into smaller rows.');
   const start = performance.now();
   const timer = window.setInterval(() => ui.elapsed((performance.now() - start) / 1000), 250);
   try {
-    const finishReason = await inference.generate([{ role: 'user', content: input }], onText,
+    const answerMarker = '\nAnswer: ';
+    let grammar = choiceLiterals ? `root ::= ${choiceLiterals.join(' | ')}` : undefined;
+    if (useEvidence && choiceLiterals) {
+      grammar = `root ::= [^\\r\\n]{1,160} ${JSON.stringify(answerMarker)} answer\nanswer ::= ${choiceLiterals.join(' | ')}`;
+    }
+    let framedOutput = '';
+    const receive = useEvidence ? (text: string) => { framedOutput += text; } : onText;
+    const finishReason = await inference.generate([{ role: 'user', content: input }], receive,
       usage => { element('speed').textContent = `${usage.extra.decode_tokens_per_s.toFixed(2)} tokens/s · ${usage.completion_tokens} tokens`; },
       {
         system: null, maxTokens: tokens, temperature,
-        responseFormat: choiceLiterals ? { type: 'grammar', grammar: `root ::= ${choiceLiterals.join(' | ')}` } : undefined,
+        responseFormat: grammar ? { type: 'grammar', grammar } : undefined,
       });
+    if (useEvidence && finishReason === 'stop') {
+      const marker = framedOutput.indexOf(answerMarker);
+      const answer = framedOutput.slice(marker + answerMarker.length);
+      if (marker < 1 || !choices?.includes(answer)) throw new Error('Incomplete constrained evidence response.');
+      onText(answer);
+    }
     return { finishReason, model: selected };
   } finally { clearInterval(timer); ui.elapsed((performance.now() - start) / 1000); }
 }
