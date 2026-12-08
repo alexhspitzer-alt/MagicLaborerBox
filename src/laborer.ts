@@ -8,7 +8,7 @@ const TEMPERATURE = 'magic-laborer.temperature.v1';
 type Result = { jobId: string; lease: string; status: string; result: string; model: string; finishReason: string; error: string; endpoint: string; worker: string };
 type Host = {
   available: () => boolean;
-  generate: (job: Job, onText: (text: string) => void, temperatureOverride?: number, choices?: readonly string[]) => Promise<{ finishReason: string | null; model: string }>;
+  generate: (job: Job, onText: (text: string) => void, temperatureOverride?: number, choices?: readonly string[]) => Promise<{ finishReason: string | null; model: string; scores?: string }>;
   lock: (locked: boolean) => void;
 };
 export function installLaborer(host: Host) {
@@ -217,6 +217,7 @@ export function installLaborer(host: Host) {
             if (job.format.toLowerCase() === 'json') {
               try { JSON.parse(output); } catch { resultStatus = 'Needs review'; error = 'Output is not valid JSON.'; }
             }
+            if (choices && result.scores && resultStatus === 'Done') error = result.scores;
             if (choices && resultStatus === 'Done' && !choices.includes(output)) {
               resultStatus = 'Needs review';
               error = 'Output is not one of the allowed choices.';
