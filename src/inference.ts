@@ -41,7 +41,7 @@ export class Inference {
     }));
   }
 
-  async generate(messages: Message[], onText: (text: string) => void, onUsage: (usage: CompletionUsage) => void, options: { system?: string | null; maxTokens?: number; temperature?: number; responseFormat?: ResponseFormat } = {}): Promise<string | null> {
+  async generate(messages: Message[], onText: (text: string) => void, onUsage: (usage: CompletionUsage) => void, options: { system?: string | null; maxTokens?: number; temperature?: number; onScores?: (scores: string) => void; responseFormat?: ResponseFormat } = {}): Promise<string | null> {
     if (!this.engine) throw new Error('Load the model before sending a message.');
     return this.withWorkerFailure((async () => {
       const request = {
@@ -54,9 +54,20 @@ export class Inference {
         for (const topP of [undefined, 0.5]) {
           try {
             const result = await this.engine!.chat.completions.create({
-              ...request, response_format: options.responseFormat, top_p: topP,
+              ...request, logprobs: true, top_logprobs: 5, response_format: options.responseFormat, top_p: topP,
             });
             const choice = result.choices[0];
+            const steps = choice?.logprobs?.content ?? [];
+            const decisions = steps.flatMap((step, index) => {
+              const candidates = (step.top_logprobs ?? []).filter(t => Number.isFinite(t.logprob) && t.logprob > -9999);
+              return index === 0 || candidates.length > 1
+                ? [{ index, token: step.token, candidates: candidates.map(t => [t.token, t.logprob]) }] : [];
+            });
+            const first = steps[0]?.top_logprobs ?? [];
+            const t = first.find(v => v.token === 'true')?.logprob;
+            const f = first.find(v => v.token === 'false')?.logprob;
+            const pTrue = t != null && f != null && t > -9999 && f > -9999 ? 1 / (1 + Math.exp(f - t)) : null;
+            options.onScores?.(JSON.stringify({ version: 1, temperature: request.temperature, topP: topP ?? null, pTrue, decisions: decisions.slice(0, 32), truncated: decisions.length > 32 }));
             if (choice?.message.content) onText(choice.message.content);
             if (result.usage) onUsage(result.usage);
             return choice?.finish_reason ?? null;
