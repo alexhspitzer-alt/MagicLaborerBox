@@ -134,7 +134,7 @@ function queueRequest(request) {
 function queuePreview_(rows) {
   return {
     ready: rows.filter(row => row[1] === 'Ready').length,
-    upcoming: rows.filter(row => row[0] && !['Done', 'Needs review', 'Accepted'].includes(row[1]))
+    upcoming: rows.filter(row => row[0] && !['done', 'needs review', 'accepted', 'cancelled', 'canceled'].includes(String(row[1]).trim().toLowerCase()))
       .slice(0, 15)
       .map(row => ({
         id: String(row[0]),

@@ -52,3 +52,15 @@ select:focus-visible{outline:2px solid #dfb36e;outline-offset:3px}select:disable
 #task-drafts label { flex: 1; min-width: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
 #task-drafts small { display: block; color: #a4baad; }
 #task-feedback:empty { display: none; }
+
+#queue-upcoming label, .task-builder .builder-check, #task-drafts label {
+  min-height: 44px;
+  align-items: center;
+}
+#queue-upcoming input[type=checkbox], .task-builder input[type=checkbox] {
+  flex: 0 0 26px;
+  width: 26px;
+  height: 26px;
+  margin: 0;
+  padding: 0;
+}

@@ -44,7 +44,7 @@ test('attempt limits, duplicate IDs and formula-like output are handled', () => 
 
 test('preview follows sheet order and ready jobs beyond it are still claimable', () => {
   const q = queue();
-  q.data.push(['done', 'Done'], ['review', 'Needs review'], ['accepted', 'Accepted'], ['', '']);
+  q.data.push(['done', 'Done'], ['review', 'Needs review'], ['accepted', 'Accepted'], ['cancelled', 'Cancelled'], ['canceled', 'Canceled'], ['', '']);
   for (let i = 2; i <= 15; i++) q.data.push([`job-${i}`, 'Queued', 'Planned job', 'Question']);
   q.data.push(['job-16', 'Ready', 'Beyond the preview']);
 
