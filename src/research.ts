@@ -13,32 +13,32 @@ const recordTypes = [
 ];
 // The last field is the adapter ID; the preceding fields describe the record it can return.
 const sourceProfiles: Record<string, string> = {
-  wikipedia: 'general. reference. encyclopedia article. wikipedia',
-  wiktionary: 'general. reference. word definition. wiktionary',
-  wikibooks: 'general. instruction. textbook chapter. wikibooks',
-  wikisource: 'general. primary text. transcribed document. wikisource',
+  wikipedia: 'general. information. encyclopedia article. wikipedia',
+  wiktionary: 'general. language. word definition. wiktionary',
+  wikibooks: 'general. education. textbook chapter. wikibooks',
+  wikisource: 'general. history. transcribed document. wikisource',
   wikivoyage: 'general. travel. destination guide. wikivoyage',
   commons: 'general. media. image record. commons',
-  wikidata: 'general. reference. entity description. wikidata',
-  europepmc: 'technical. biomedical literature. research abstract. europepmc',
-  pubmed: 'technical. biomedical literature. indexed citation and abstract. pubmed',
-  arxiv: 'technical. research literature. preprint description. arxiv',
-  crossref: 'technical. publication metadata. journal citation. crossref',
-  datacite: 'technical. research metadata. dataset description. datacite',
-  dblp: 'technical. publication metadata. computer science bibliography. dblp',
-  openlibrary: 'general. books. author and edition record. openlibrary',
-  gutendex: 'general. books. public domain book catalog. gutendex',
-  loc: 'general. archives. historical catalog record. loc',
-  archive: 'general. archives. digitized collection record. archive',
-  worldbank: 'official statistics. country statistics. development indicator. worldbank',
-  bls: 'official statistics. labor statistics. us time series. bls',
-  eurostat: 'official statistics. regional statistics. european dataset. eurostat',
-  oecd: 'official statistics. international statistics. comparative series. oecd',
-  usgs: 'raw data. seismic observations. dated earthquake event. usgs',
-  nws: 'raw data. weather. us forecast by place and date. nws',
-  openmeteo: 'raw data. weather. current local conditions. openmeteo',
-  gbif: 'raw data. biodiversity. species occurrence record. gbif',
-  inaturalist: 'raw data. biodiversity. field observation. inaturalist',
+  wikidata: 'general. information. entity description. wikidata',
+  europepmc: 'technical. biology and medicine. research abstract. europepmc',
+  pubmed: 'technical. biology and medicine. indexed citation and abstract. pubmed',
+  arxiv: 'technical. physics mathematics and computing. preprint description. arxiv',
+  crossref: 'technical. scholarly information. journal citation. crossref',
+  datacite: 'technical. scholarly information. dataset description. datacite',
+  dblp: 'technical. computer science. publication bibliography. dblp',
+  openlibrary: 'general. literature. author and edition record. openlibrary',
+  gutendex: 'general. literature. public domain book catalog. gutendex',
+  loc: 'general. history. historical catalog record. loc',
+  archive: 'general. history. digitized collection record. archive',
+  worldbank: 'official statistics. economics. country development indicator. worldbank',
+  bls: 'official statistics. economics. us jobs wages and prices time series. bls',
+  eurostat: 'official statistics. economics. european statistical dataset. eurostat',
+  oecd: 'official statistics. economics. international comparative series. oecd',
+  usgs: 'raw data. earth science. dated earthquake event record. usgs',
+  nws: 'raw data. earth science. us weather forecast by place and date. nws',
+  openmeteo: 'raw data. earth science. current local weather conditions. openmeteo',
+  gbif: 'raw data. biology. species occurrence record. gbif',
+  inaturalist: 'raw data. biology. field observation. inaturalist',
 };
 
 type ProfileDecision = { offset?: number; candidates: [string, number][] };
@@ -366,7 +366,7 @@ export async function constrainedResearch(question: string, generate: Generate, 
     log({ label, text });
   }
   function cached<T>(key: unknown[], run: () => Promise<T>) {
-    return checkpoint ? checkpoint(JSON.stringify(['constrained-v4', ...key]), run) : run();
+    return checkpoint ? checkpoint(JSON.stringify(['constrained-v5', ...key]), run) : run();
   }
   async function ask(stage: string, prompt: string, input: string, choices?: string[]) {
     const reply = await cached([stage, prompt, input, choices], () =>
