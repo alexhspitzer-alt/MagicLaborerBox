@@ -306,9 +306,9 @@ export async function constrainedResearch(question: string, generate: Generate, 
   }
   async function ask(stage: string, prompt: string, input: string, choices?: string[]) {
     const reply = await cached([stage, prompt, input, choices], () =>
-      generate(prompt, `Question: ${subject}\n${input}`, choices ? 24 : 96, choices));
+      generate(prompt, `Question: ${subject}\n${input}`, choices ? 24 : stage === 'Query' ? 24 : 96, choices));
     const value = reply.text.trim();
-    const valid = reply.finishReason === 'stop' && value && (!choices || choices.includes(value));
+    const valid = (reply.finishReason === 'stop' || (stage === 'Query' && reply.finishReason === 'length')) && value && (!choices || choices.includes(value));
     record(stage, valid ? value : 'invalid_output');
     return valid ? value : '';
   }
@@ -338,7 +338,7 @@ export async function constrainedResearch(question: string, generate: Generate, 
 
     const tried = new Set<string>();
     for (let queryAttempt = 0; queryAttempt < 2; queryAttempt++) {
-      const query = await ask('Query', `Write one short lookup query preserving the subject and the fact requested. ${tool.hint}`, `Source: ${tool.label}\nPrevious queries: ${[...tried].join(' / ')}`);
+      const query = await ask('Query', `Write only the lookup query, on one line, in at most 12 words. Preserve the subject and the fact requested. Omit introductions, quotes, and explanations. ${tool.hint}`, `Source: ${tool.label}\nPrevious queries: ${[...tried].join(' / ')}`);
       if (!query || query.length > 240 || /[\r\n]/.test(query) || tried.has(query.toLowerCase())) {
         record('Query validation', 'invalid_or_duplicate');
         continue;
