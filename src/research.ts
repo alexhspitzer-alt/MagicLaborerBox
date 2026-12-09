@@ -11,34 +11,34 @@ const recordTypes = [
   { label: 'Book edition, primary text, or archive record', ids: ['openlibrary', 'gutendex', 'loc', 'archive', 'wikisource'] },
   { label: 'Definition, background article, or reference entry', ids: ['wikipedia', 'wiktionary', 'wikibooks', 'wikivoyage', 'commons', 'wikidata'] },
 ];
-// The last field is the adapter ID; the preceding fields describe the record it can return.
+// A source ID follows the category and domain, with supported outputs after the colon.
 const sourceProfiles: Record<string, string> = {
-  wikipedia: 'general. information. encyclopedia article. wikipedia',
-  wiktionary: 'general. language. word definition. wiktionary',
-  wikibooks: 'general. education. textbook chapter. wikibooks',
-  wikisource: 'general. history. transcribed document. wikisource',
-  wikivoyage: 'general. travel. destination guide. wikivoyage',
-  commons: 'general. media. image record. commons',
-  wikidata: 'general. information. entity description. wikidata',
-  europepmc: 'technical. biology and medicine. research abstract. europepmc',
-  pubmed: 'technical. biology and medicine. indexed citation and abstract. pubmed',
-  arxiv: 'technical. physics mathematics and computing. preprint description. arxiv',
-  crossref: 'technical. scholarly information. journal citation. crossref',
-  datacite: 'technical. scholarly information. dataset description. datacite',
-  dblp: 'technical. computer science. publication bibliography. dblp',
-  openlibrary: 'general. literature. author and edition record. openlibrary',
-  gutendex: 'general. literature. public domain book catalog. gutendex',
-  loc: 'general. history. historical catalog record. loc',
-  archive: 'general. history. digitized collection record. archive',
-  worldbank: 'official statistics. economics. country development indicator. worldbank',
-  bls: 'official statistics. economics. us jobs wages and prices time series. bls',
-  eurostat: 'official statistics. economics. european statistical dataset. eurostat',
-  oecd: 'official statistics. economics. international comparative series. oecd',
-  usgs: 'raw data. earth science. dated earthquake event record. usgs',
-  nws: 'raw data. earth science. us weather forecast by place and date. nws',
-  openmeteo: 'raw data. earth science. current local weather conditions. openmeteo',
-  gbif: 'raw data. biology. species occurrence record. gbif',
-  inaturalist: 'raw data. biology. field observation. inaturalist',
+  wikipedia: 'general. information. wikipedia: encyclopedia article excerpts',
+  wiktionary: 'general. language. wiktionary: dictionary entry excerpts',
+  wikibooks: 'general. education. wikibooks: textbook and tutorial excerpts',
+  wikisource: 'general. history. wikisource: primary text excerpts',
+  wikivoyage: 'general. travel. wikivoyage: travel guide excerpts',
+  commons: 'general. media. commons: image file records, descriptions',
+  wikidata: 'general. information. wikidata: entity records, short descriptions',
+  europepmc: 'technical. biology and medicine. europepmc: biomedical citations, abstracts',
+  pubmed: 'technical. biology and medicine. pubmed: biomedical citations, abstracts',
+  arxiv: 'technical. physics mathematics and computing. arxiv: preprint metadata, available descriptions',
+  crossref: 'technical. scholarly information. crossref: publication citations, available abstracts',
+  datacite: 'technical. scholarly information. datacite: dataset and research object metadata, available descriptions',
+  dblp: 'technical. computer science. dblp: computer science publication citations',
+  openlibrary: 'general. literature. openlibrary: book catalog records, author and publication metadata',
+  gutendex: 'general. literature. gutendex: public domain book catalog records, available summaries and subjects',
+  loc: 'general. history. loc: historical catalog records, available descriptions',
+  archive: 'general. history. archive: digitized collection catalog records, available descriptions',
+  worldbank: 'official statistics. economics. worldbank: country development indicator time series',
+  bls: 'official statistics. economics. bls: us jobs wages and prices time series',
+  eurostat: 'official statistics. economics. eurostat: european statistical dataset observations',
+  oecd: 'official statistics. economics. oecd: international statistical series excerpts',
+  usgs: 'raw data. earth science. usgs: dated earthquake event records',
+  nws: 'raw data. earth science. nws: us weather forecast periods',
+  openmeteo: 'raw data. earth science. openmeteo: current temperature, precipitation, wind speed',
+  gbif: 'raw data. biology. gbif: species occurrence records',
+  inaturalist: 'raw data. biology. inaturalist: research-grade species observation records',
 };
 
 type ProfileDecision = { offset?: number; candidates: [string, number][] };
@@ -52,7 +52,7 @@ function profileBranches(sampled: string, choices: string[], decisions: ProfileD
     const prefix = sampled.slice(0, step.offset);
     const possible = choices.filter(choice => choice.startsWith(prefix));
     if (possible.length < 2) continue;
-    const fields = possible.map(choice => choice.split('. '));
+    const fields = possible.map(choice => choice.split(/\. |: /, 3));
     const level = fields[0].findIndex((field, i) => fields.some(parts => parts[i] !== field));
     if (level < 0) continue;
     const labels = [...new Set(fields.map(parts => parts[level]))];
@@ -366,7 +366,7 @@ export async function constrainedResearch(question: string, generate: Generate, 
     log({ label, text });
   }
   function cached<T>(key: unknown[], run: () => Promise<T>) {
-    return checkpoint ? checkpoint(JSON.stringify(['constrained-v5', ...key]), run) : run();
+    return checkpoint ? checkpoint(JSON.stringify(['constrained-v6', ...key]), run) : run();
   }
   async function ask(stage: string, prompt: string, input: string, choices?: string[]) {
     const reply = await cached([stage, prompt, input, choices], () =>
