@@ -12,7 +12,7 @@ const recordTypes = [
   { label: 'Definition, background article, or reference entry', ids: ['wikipedia', 'wiktionary', 'wikibooks', 'wikivoyage', 'commons', 'wikidata'] },
 ];
 type Event = { label: string; text: string; title?: string; url?: string };
-type Generate = (instructions: string, input: string, maxTokens: number, choices?: string[]) => Promise<{ text: string; finishReason: string | null }>;
+type Generate = (instructions: string, input: string, maxTokens: number, choices?: string[]) => Promise<{ text: string; finishReason: string | null; scores?: string }>;
 
 function clip(text: string, bytes: number): string {
   return new TextDecoder().decode(new TextEncoder().encode(text).slice(0, bytes)).replace(/\uFFFD$/, '');
@@ -302,7 +302,7 @@ export async function constrainedResearch(question: string, generate: Generate, 
     log({ label, text });
   }
   function cached<T>(key: unknown[], run: () => Promise<T>) {
-    return checkpoint ? checkpoint(JSON.stringify(['constrained-v1', ...key]), run) : run();
+    return checkpoint ? checkpoint(JSON.stringify(['constrained-v2', ...key]), run) : run();
   }
   async function ask(stage: string, prompt: string, input: string, choices?: string[]) {
     const reply = await cached([stage, prompt, input, choices], () =>
@@ -310,6 +310,7 @@ export async function constrainedResearch(question: string, generate: Generate, 
     const value = reply.text.trim();
     const valid = (reply.finishReason === 'stop' || (stage === 'Query' && reply.finishReason === 'length')) && value && (!choices || choices.includes(value));
     record(stage, valid ? value : 'invalid_output');
+    if (choices) record('Choice scores', JSON.stringify({ stage, choices, sampled: value, scores: reply.scores ? JSON.parse(reply.scores) : null }));
     return valid ? value : '';
   }
   const review = (stage: string, criteria: string, input: string) =>
@@ -330,7 +331,7 @@ export async function constrainedResearch(question: string, generate: Generate, 
   const remaining = [...tools];
   const seen = new Set<string>();
   for (let sourceAttempt = 0; sourceAttempt < 2; sourceAttempt++) {
-    const sourceId = await ask('Source selection', 'Pick the source that can directly answer the question.', remaining.map(tool => `${tool.id}: ${tool.label}`).join('\n'), [...remaining.map(tool => tool.id), 'none']);
+    const sourceId = await ask('Source selection', 'Pick the source that can directly answer the question.', remaining.map(tool => `${tool.id}: ${tool.label}`).join('\n'), remaining.map(tool => tool.id));
     const tool = remaining.find(candidate => candidate.id === sourceId);
     if (!tool) break;
     remaining.splice(remaining.indexOf(tool), 1);
@@ -356,7 +357,7 @@ export async function constrainedResearch(question: string, generate: Generate, 
       record('Retrieval', hits.pages.length ? `${hits.pages.length} results` : hits.status === 'searched' ? 'no_results' : hits.status);
       const sample = hits.pages.slice(0, 3).map((page, index) => ({ page, id: `result_${index + 1}` }));
       while (sample.length) {
-        const id = await ask('Result selection', 'Pick a result likely to answer the exact question, or none.', sample.map(({ id, page }) => `${id}: ${clip(page.title, 160)}`).join('\n'), [...sample.map(result => result.id), 'none']);
+        const id = await ask('Result selection', 'Pick a result likely to answer the exact question.', sample.map(({ id, page }) => `${id}: ${clip(page.title, 160)}`).join('\n'), sample.map(result => result.id));
         const picked = sample.find(result => result.id === id);
         if (!picked) break;
         sample.splice(sample.indexOf(picked), 1);
