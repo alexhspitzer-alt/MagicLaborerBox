@@ -207,14 +207,16 @@ export function installLaborer(host: Host) {
           } else {
             const result = await host.generate(job, text => { output += text; element('queue-output').textContent = output; }, temperatureOverride, choices);
             finishReason = result.finishReason || ''; model = result.model;
-            if (!output.trim() || finishReason !== 'stop') {
+            const reachedTokenLimit = finishReason === 'length';
+            if (!output.trim() || (finishReason !== 'stop' && !reachedTokenLimit)) {
               resultStatus = 'Needs review';
               if (finishReason === 'grammar_sampling_error') error = 'The model sampler rejected a token during constrained decoding.';
               else if (finishReason === 'no_evidence') error = 'No supporting passage was found.';
               else if (finishReason === 'evidence_unconfirmed') error = 'The model did not confirm that the passages support a complete answer.';
-              else error = 'Empty, interrupted or truncated output.';
+              else error = 'Empty or interrupted output.';
             }
-            if (job.format.toLowerCase() === 'json') {
+            if (resultStatus === 'Done' && reachedTokenLimit) error = 'Token cap reached; generated output retained.';
+            if (format.toLowerCase() === 'json') {
               try { JSON.parse(output); } catch { resultStatus = 'Needs review'; error = 'Output is not valid JSON.'; }
             }
             if (choices && result.scores && resultStatus === 'Done') error = result.scores;
