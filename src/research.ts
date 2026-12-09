@@ -30,10 +30,10 @@ const sourceProfiles: Record<string, string> = {
   gutendex: 'general. books. public domain book catalog. gutendex',
   loc: 'general. archives. historical catalog record. loc',
   archive: 'general. archives. digitized collection record. archive',
-  worldbank: 'raw data. country statistics. development indicator. worldbank',
-  bls: 'raw data. labor statistics. us time series. bls',
-  eurostat: 'raw data. regional statistics. european dataset. eurostat',
-  oecd: 'raw data. international statistics. comparative series. oecd',
+  worldbank: 'official statistics. country statistics. development indicator. worldbank',
+  bls: 'official statistics. labor statistics. us time series. bls',
+  eurostat: 'official statistics. regional statistics. european dataset. eurostat',
+  oecd: 'official statistics. international statistics. comparative series. oecd',
   usgs: 'raw data. seismic observations. dated earthquake event. usgs',
   nws: 'raw data. weather. us forecast by place and date. nws',
   openmeteo: 'raw data. weather. current local conditions. openmeteo',
@@ -366,7 +366,7 @@ export async function constrainedResearch(question: string, generate: Generate, 
     log({ label, text });
   }
   function cached<T>(key: unknown[], run: () => Promise<T>) {
-    return checkpoint ? checkpoint(JSON.stringify(['constrained-v3', ...key]), run) : run();
+    return checkpoint ? checkpoint(JSON.stringify(['constrained-v4', ...key]), run) : run();
   }
   async function ask(stage: string, prompt: string, input: string, choices?: string[]) {
     const reply = await cached([stage, prompt, input, choices], () =>
