@@ -341,21 +341,13 @@ export async function research(question: string, generate: Generate, log: (event
     feedback = `Read ${page.title} via ${query}.`;
   }
 
-  let answer = notes.length ? await ask('Read the supplied text. Answer in one sentence using its exact facts and cite the passage number. If a fact is missing, say which one.', `${evidenceInput()}\nAnswer from the passages:`, 160) : null;
-  if (answer?.finishReason === 'length') {
-    record('Truncated final draft', answer.text);
-    const instruction = supported
-      ? 'Give the answer in at most 20 words. Copy exact names or numbers from the passage. Cite its number.'
-      : 'In at most 20 words, state the missing fact. Use the question and excerpts below.';
-    const retry = await ask(instruction, `${evidenceInput()}\nShort answer:`, 96);
-    record('Short answer retry', retry.finishReason || 'interrupted');
-    if (retry.text.trim()) answer = retry;
-  }
+  const answer = notes.length ? await ask('Read the supplied text. Answer in one sentence using its exact facts and cite the passage number. If a fact is missing, say which one.', `${evidenceInput()}\nAnswer from the passages:`, 160) : null;
+  if (answer?.finishReason === 'length') record('Answer limit', 'partial_output_retained');
   const text = answer?.text.trim() || (answer ? 'The model returned no answer.' : 'No supporting passage was found for this question.');
   log({ label: notes.length ? 'Answer and gaps' : 'Result', text: [text, 'Research log', ...trace].join('\n') });
   if (!answer) return 'no_evidence';
-  if (answer.finishReason !== 'stop' || !answer.text.trim()) return answer.finishReason === 'length' ? 'length' : 'incomplete';
-  return supported ? 'stop' : 'evidence_unconfirmed';
+  if (!answer.text.trim() || (answer.finishReason !== 'stop' && answer.finishReason !== 'length')) return 'incomplete';
+  return supported ? answer.finishReason : 'evidence_unconfirmed';
 }
 
 export async function constrainedResearch(question: string, generate: Generate, log: (event: Event) => void, checkpoint?: <T>(step: string, run: () => Promise<T>) => Promise<T>) {
