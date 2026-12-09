@@ -52,6 +52,11 @@
       <p id="queue-temperature-hint" class="hint">Enter 0–2 for queued jobs on this worker. Leave blank to use each job’s temperature. Pause the worker to change it.</p>
       <div class="queue-actions"><button id="queue-connect">Connect</button><button id="queue-start" disabled>Start worker</button><button id="queue-pause" class="secondary" disabled>Pause after job</button><a id="queue-sheet" target="_blank" rel="noopener noreferrer" hidden>Open queue sheet ↗</a></div>
       <p id="queue-status" role="status">Connect your Google queue to begin.</p>
+      <details id="queue-preview" hidden>
+        <summary id="queue-ready">0 jobs ready</summary>
+        <p id="queue-preview-status" class="hint" role="status"></p>
+        <fieldset id="queue-upcoming" aria-label="Next 15 jobs in sheet order"></fieldset>
+      </details>
       <p id="queue-job"></p><pre id="queue-output" aria-label="Current job output"></pre>
       <div class="queue-actions"><button id="queue-download" class="secondary">Download pending result</button><button id="queue-discard" class="secondary">Remove pending result</button></div>
     </section>

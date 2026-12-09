@@ -1,4 +1,4 @@
-import { QueueClient, type Job } from './queue-client';
+import { QueueClient, type Job, type Reply } from './queue-client';
 import { element } from './ui';
 const SETTINGS = 'magic-laborer.settings.v1', OUTBOX = 'magic-laborer.outbox.v1';
 const RETAINED = 'magic-laborer.retained-result.v1';
@@ -14,16 +14,72 @@ type Host = {
 export function installLaborer(host: Host) {
   let client: QueueClient | undefined, active = false, pauseRequested = false, wake: WakeLockSentinel | undefined;
   let endpoint = '', worker = '', connected = false;
+  let previewBusy = false;
   let singleTabLock: (() => void) | undefined;
   const status = (text: string) => { element('queue-status').textContent = text; };
   const temperature = element<HTMLInputElement>('queue-temperature');
+  const preview = element<HTMLDetailsElement>('queue-preview');
+  const previewStatus = element('queue-preview-status');
+  const upcoming = element<HTMLFieldSetElement>('queue-upcoming');
   const controls = () => {
-    element<HTMLButtonElement>('queue-connect').disabled = active;
-    element<HTMLButtonElement>('queue-start').disabled = active || !connected;
+    element<HTMLButtonElement>('queue-connect').disabled = active || previewBusy;
+    element<HTMLButtonElement>('queue-start').disabled = active || previewBusy || !connected;
     element<HTMLButtonElement>('queue-pause').disabled = !active;
     for (const id of ['queue-url', 'queue-key', 'queue-worker']) element<HTMLInputElement>(id).disabled = active;
     temperature.disabled = active;
   };
+  const renderPreview = (reply: Reply, focusedJob?: string) => {
+    if (!reply.upcoming) return;
+    preview.hidden = false;
+    const count = reply.ready ?? 0;
+    element('queue-ready').textContent = `${count} ${count === 1 ? 'job' : 'jobs'} ready`;
+    upcoming.replaceChildren();
+    for (const job of reply.upcoming) {
+      const item = document.createElement('label');
+      const checkbox = document.createElement('input');
+      checkbox.type = 'checkbox';
+      checkbox.checked = job.status === 'Ready';
+      checkbox.disabled = !['Ready', 'Queued'].includes(job.status);
+      checkbox.addEventListener('change', () => void updatePreview({ jobId: job.id, ready: checkbox.checked }));
+      const description = document.createElement('span');
+      description.textContent = [job.id, job.instructions, job.input].filter(Boolean).join(' · ');
+      const state = document.createElement('small');
+      state.textContent = job.status || 'No status';
+      description.append(state);
+      item.append(checkbox, description);
+      upcoming.append(item);
+      if (job.id === focusedJob) checkbox.focus();
+    }
+  };
+  async function updatePreview(change?: { jobId: string; ready: boolean }) {
+    if (!client || !connected || previewBusy || preview.hidden) return;
+    previewBusy = true;
+    upcoming.disabled = true;
+    controls();
+    previewStatus.textContent = change ? 'Saving to Google Sheets…' : 'Refreshing jobs…';
+    let reply: Reply | undefined;
+    let message = '';
+    try {
+      reply = change ? await client.request('setReady', change) : await client.request('ping');
+      if (reply.stale) message = 'That job changed in Google Sheets. The list has been refreshed.';
+    } catch (error) {
+      message = String(error);
+      if (change) {
+        // A write can succeed even if the bridge loses the reply. Read the current state.
+        try { reply = await client.request('ping'); }
+        catch { message += ' Reopen the list to refresh before making more changes.'; }
+      }
+    } finally {
+      previewBusy = false;
+      upcoming.disabled = Boolean(change && !reply?.upcoming);
+      controls();
+    }
+    if (reply) renderPreview(reply, change?.jobId);
+    previewStatus.textContent = message || (reply?.upcoming?.length === 0 ? 'No upcoming jobs.' : '');
+  }
+  preview.addEventListener('toggle', () => {
+    if (preview.open) void updatePreview();
+  });
   async function requestWithRetry(bridge: QueueClient, action: string, fields?: Record<string, unknown>) {
     for (let attempt = 0; ; attempt++) {
       try {
@@ -55,8 +111,10 @@ export function installLaborer(host: Host) {
   });
   controls();
   element('queue-connect').addEventListener('click', async () => {
-    if (active) return;
+    if (active || previewBusy) return;
     connected = false; client?.close(); client = undefined; controls();
+    preview.hidden = true;
+    preview.open = false;
     try {
       endpoint = element<HTMLInputElement>('queue-url').value.trim();
       worker = element<HTMLInputElement>('queue-worker').value.trim();
@@ -73,7 +131,11 @@ export function installLaborer(host: Host) {
       if (info.spreadsheetUrl && /^https:\/\/docs\.google\.com\/spreadsheets\/d\//.test(info.spreadsheetUrl)) {
         const link = element<HTMLAnchorElement>('queue-sheet'); link.href = info.spreadsheetUrl; link.hidden = false;
       }
-      connected = true; status(`Connected. ${info.ready ?? 0} jobs ready. Load a text model, then start.`);
+      connected = true;
+      upcoming.disabled = false;
+      previewStatus.textContent = '';
+      renderPreview(info);
+      status(info.upcoming ? 'Connected. Load a text model, then start.' : `Connected. ${info.ready ?? 0} jobs ready. Load a text model, then start.`);
     } catch (error) { client?.close(); client = undefined; status(String(error)); }
     controls();
   });
@@ -133,7 +195,8 @@ export function installLaborer(host: Host) {
   });
   element('queue-pause').addEventListener('click', () => { pauseRequested = true; status('Pausing after the current job and upload…'); controls(); });
   element('queue-start').addEventListener('click', async () => {
-    if (active || !client || !connected) return;
+    if (active || previewBusy || !client || !connected) return;
+    const startingClient = client;
     if (!temperature.reportValidity()) { status('Enter a job temperature from 0 to 2 or leave it blank.'); return; }
     const temperatureOverride = temperature.value === '' ? undefined : temperature.valueAsNumber;
     if (!host.available()) { status('Load a text model before starting the worker.'); return; }
@@ -146,6 +209,7 @@ export function installLaborer(host: Host) {
       });
     });
     if (!await lockReady) { status('Another laborer tab is already running on this device.'); return; }
+    if (previewBusy || client !== startingClient || !connected) { acquire?.(); return; }
     if (!host.available()) { acquire?.(); status('Wait for the current operation to finish.'); return; }
     singleTabLock = acquire;
     active = true; pauseRequested = false; host.lock(true); controls();
@@ -237,7 +301,10 @@ export function installLaborer(host: Host) {
         if (resultStatus === 'Error') break;
       }
     } catch (error) { status(`Worker paused: ${String(error)} Pending results are retained on this device.`); }
-    finally { active = false; await wake?.release().catch(() => {}); wake = undefined; host.lock(false); singleTabLock?.(); singleTabLock = undefined; controls(); }
+    finally {
+      active = false; await wake?.release().catch(() => {}); wake = undefined; host.lock(false); singleTabLock?.(); singleTabLock = undefined; controls();
+      void updatePreview();
+    }
   });
 
 }

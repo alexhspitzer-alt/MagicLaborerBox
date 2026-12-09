@@ -1,5 +1,44 @@
 import { test, expect } from '@playwright/test';
 
+test('the ready count expands and saves readiness changes through the Google bridge', async ({ page }) => {
+  await page.route('https://script.google.com/macros/s/test/exec?*', route => route.fulfill({
+    contentType: 'text/html',
+    body: `<iframe src="https://script.googleusercontent.com/test${new URL(route.request().url()).search.replaceAll('&', '&amp;')}"></iframe>`,
+  }));
+  await page.route('https://script.googleusercontent.com/test?*', route => route.fulfill({
+    contentType: 'text/html',
+    body: `<script>
+      const { origin, channel } = Object.fromEntries(new URLSearchParams(location.search));
+      const upcoming = [
+        { id: 'one', instructions: 'Ready job', input: '', status: 'Ready' },
+        { id: 'two', instructions: 'Planned job', input: 'Research question', status: 'Queued' },
+        { id: 'three', instructions: 'Claimed job', input: '', status: 'Working' },
+      ];
+      addEventListener('message', ({ data }) => {
+        if (data.request.action === 'setReady') {
+          upcoming.find(job => job.id === data.request.jobId).status = data.request.ready ? 'Ready' : 'Queued';
+        }
+        const ready = 3 + upcoming.filter(job => job.status === 'Ready').length;
+        top.postMessage({ type: 'queue-response', channel, id: data.id, result: { ok: true, recoveryVersion: 1, ready, upcoming } }, origin);
+      });
+      top.postMessage({ type: 'queue-ready', channel }, origin);
+    </script>`,
+  }));
+  await page.goto('./');
+  await page.locator('#queue-url').fill('https://script.google.com/macros/s/test/exec');
+  await page.locator('#queue-key').fill('test-key');
+  await page.getByRole('button', { name: 'Connect', exact: true }).click();
+  const count = page.locator('#queue-ready');
+  await expect(count).toHaveText('4 jobs ready');
+  await count.click();
+  await expect(page.getByRole('checkbox', { name: /Claimed job/ })).toBeDisabled();
+  await page.getByRole('checkbox', { name: /Ready job/ }).uncheck();
+  await expect(count).toHaveText('3 jobs ready');
+  await page.getByRole('checkbox', { name: /Planned job/ }).check();
+  await expect(count).toHaveText('4 jobs ready');
+  await expect(page.getByRole('checkbox', { name: /Research question/ })).toBeChecked();
+});
+
 test('lower-memory text model rejects missing float16 before weight downloads', async ({ page }) => {
   await page.addInitScript(() => Object.defineProperty(navigator, 'gpu', { value: {
     requestAdapter: async () => ({ features: new Set(), info: { description: 'GPU without float16' }, requestDevice: async () => ({ destroy() {} }) })

@@ -42,7 +42,22 @@ function queueRequest(request) {
     const ids = rows.filter(r => r[0]).map(r => String(r[0]));
     if (new Set(ids).size !== ids.length) throw new Error('Duplicate Job IDs. Give every row a unique ID.');
     const now = Date.now();
-    if (request.action === 'ping') return { ok: true, recoveryVersion: 1, spreadsheetUrl: ss.getUrl(), ready: rows.filter(r => r[1] === 'Ready').length };
+    if (request.action === 'ping') return { ok: true, recoveryVersion: 1, spreadsheetUrl: ss.getUrl(), ...queuePreview_(rows) };
+    if (request.action === 'setReady') {
+      if (typeof request.jobId !== 'string' || !request.jobId || typeof request.ready !== 'boolean') {
+        throw new Error('A job ID and its new ready state are required.');
+      }
+      const index = rows.findIndex(row => row[0] && String(row[0]) === request.jobId);
+      const row = rows[index];
+      if (!row || !['Ready', 'Queued'].includes(row[1])) return { stale: true, ...queuePreview_(rows) };
+      const status = request.ready ? 'Ready' : 'Queued';
+      if (row[1] !== status) {
+        sheet.getRange(index + 2, 2).setValue(status);
+        SpreadsheetApp.flush();
+        row[1] = status;
+      }
+      return { ok: true, ...queuePreview_(rows) };
+    }
     // Persist cancellation before releasing: a delayed claim must never resurrect it.
     const claimKey = request.claimId ? 'claim-cancelled:' + request.worker + ':' + request.claimId : '';
     if (request.claimId && !/^[a-f0-9-]{36}$/.test(request.claimId)) throw new Error('Invalid claim ID.');
@@ -110,4 +125,18 @@ function queueRequest(request) {
     SpreadsheetApp.flush();
     return { ok: true };
   } finally { lock.releaseLock(); }
+}
+
+function queuePreview_(rows) {
+  return {
+    ready: rows.filter(row => row[1] === 'Ready').length,
+    upcoming: rows.filter(row => row[0] && !['Done', 'Needs review', 'Accepted'].includes(row[1]))
+      .slice(0, 15)
+      .map(row => ({
+        id: String(row[0]),
+        status: String(row[1]),
+        instructions: String(row[2]).trim().slice(0, 200),
+        input: String(row[3] ?? '').trim().slice(0, 200),
+      })),
+  };
 }

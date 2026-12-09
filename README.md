@@ -26,7 +26,7 @@ Keep the `Jobs` tab and these headers in their exact order:
 | Column | Field | Purpose |
 | --- | --- | --- |
 | A | Job ID | Unique, stable, nonblank identifier |
-| B | Status | `Ready`, `Working`, `Done`, `Needs review`, `Error`, or `Accepted` |
+| B | Status | `Queued`, `Ready`, `Working`, `Done`, `Needs review`, `Error`, or `Accepted` |
 | C | Instructions | A narrow task the small model can follow |
 | D | Input | Text data for this job |
 | E | Output format | `choice:A\|B` for fixed choices; `json` for strict JSON parsing; `research` to run source research, otherwise text |
@@ -44,6 +44,8 @@ Keep the `Jobs` tab and these headers in their exact order:
 | S | Lease hours (optional) | Positive hours for this job; blank defaults to 24. Fractions allowed: `0.25` = 15 minutes. |
 
 To add work, append rows with A–F filled and B = `Ready`. Worker prompts contain the instruction and input separated by a blank line. Fixed-choice jobs also receive a list of allowed choices. Model input includes only the current row's instruction and data; it never includes chat history or other jobs. Keep batches small. A conservative UTF-8 byte check protects context headroom; non-English data may require smaller chunks. Split a too-large job across rows.
+
+Use `Queued` for planned jobs you want to hold. After connecting, expand **jobs ready** to see up to 15 upcoming jobs in sheet order. Check a queued job to make it ready, or uncheck a ready job to hold it. Changes save to the sheet immediately. The count covers the whole queue, and ready jobs farther down the sheet still run. This control requires the updated `google/Code.gs` in the existing Apps Script web app deployment.
 
 Add a tag such as `[temperature=0.5]` at the start of the Instructions cell to set the job’s temperature. To override it, enter a value from 0 to 2 in **Job temperature override** before starting the worker. The browser remembers this field. Clear it to follow each job’s temperature. The setting applies to the Google queue only.
 

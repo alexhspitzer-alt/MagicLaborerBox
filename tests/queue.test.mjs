@@ -41,6 +41,36 @@ test('attempt limits, duplicate IDs and formula-like output are handled', () => 
   q.data.push(q.data[1].slice()); assert.throws(() => q.request('claim'), /Duplicate Job IDs/);
 });
 
+test('preview follows sheet order and ready jobs beyond it are still claimable', () => {
+  const q = queue();
+  q.data.push(['done', 'Done'], ['review', 'Needs review'], ['accepted', 'Accepted'], ['', '']);
+  for (let i = 2; i <= 15; i++) q.data.push([`job-${i}`, 'Queued', 'Planned job', 'Question']);
+  q.data.push(['job-16', 'Ready', 'Beyond the preview']);
+
+  const view = q.request('ping');
+  assert.equal(view.ready, 2);
+  assert.deepEqual(Array.from(view.upcoming, job => job.id), Array.from({ length: 15 }, (_, i) => `job-${i + 1}`));
+  assert.equal(view.upcoming[1].input, 'Question');
+  assert.equal(q.request('setReady', { jobId: 'job-1', ready: false }).ready, 1);
+  assert.equal(q.request('setReady', { jobId: 'job-1', ready: false }).upcoming[0].status, 'Queued');
+  assert.equal(q.request('setReady', { jobId: 'job-2', ready: true }).ready, 2);
+  assert.equal(q.request('claim').job.id, 'job-2');
+  assert.equal(q.request('claim', { worker: 'box_2' }).job.id, 'job-16');
+});
+
+test('readiness edits require authentication and respect a job claimed since preview', () => {
+  const q = queue();
+  assert.throws(() => q.request('setReady', { token: 'wrong', jobId: 'job-1', ready: false }), /Invalid worker key/);
+  assert.throws(() => q.request('setReady', { jobId: 'job-1', ready: 'false' }), /new ready state/);
+  const { job } = q.request('claim');
+  const skipped = q.request('setReady', { worker: 'box_2', jobId: job.id, ready: false });
+  assert.equal(skipped.stale, true);
+  assert.equal(skipped.upcoming[0].status, 'Working');
+  assert.equal(q.request('complete', { jobId: job.id, lease: job.lease, status: 'Done', result: 'Saved' }).ok, true);
+  assert.equal(q.request('setReady', { jobId: job.id, ready: true }).stale, true);
+  assert.equal(q.data[1][6], 'Saved');
+});
+
 test('Google bridge accepts its observed sandbox hostname and rejects other domains', () => {
   const source = readFileSync(new URL('../src/queue-client.ts', import.meta.url), 'utf8');
   const literal = source.match(/const googleOrigin = (\/.*\/[a-z]*)\.test/)[1];
