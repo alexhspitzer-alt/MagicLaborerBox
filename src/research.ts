@@ -11,6 +11,70 @@ const recordTypes = [
   { label: 'Book edition, primary text, or archive record', ids: ['openlibrary', 'gutendex', 'loc', 'archive', 'wikisource'] },
   { label: 'Definition, background article, or reference entry', ids: ['wikipedia', 'wiktionary', 'wikibooks', 'wikivoyage', 'commons', 'wikidata'] },
 ];
+// The last field is the adapter ID; the preceding fields describe the record it can return.
+const sourceProfiles: Record<string, string> = {
+  wikipedia: 'general. reference. encyclopedia article. wikipedia',
+  wiktionary: 'general. reference. word definition. wiktionary',
+  wikibooks: 'general. instruction. textbook chapter. wikibooks',
+  wikisource: 'general. primary text. transcribed document. wikisource',
+  wikivoyage: 'general. travel. destination guide. wikivoyage',
+  commons: 'general. media. image record. commons',
+  wikidata: 'general. reference. entity description. wikidata',
+  europepmc: 'technical. biomedical literature. research abstract. europepmc',
+  pubmed: 'technical. biomedical literature. indexed citation and abstract. pubmed',
+  arxiv: 'technical. research literature. preprint description. arxiv',
+  crossref: 'technical. publication metadata. journal citation. crossref',
+  datacite: 'technical. research metadata. dataset description. datacite',
+  dblp: 'technical. publication metadata. computer science bibliography. dblp',
+  openlibrary: 'general. books. author and edition record. openlibrary',
+  gutendex: 'general. books. public domain book catalog. gutendex',
+  loc: 'general. archives. historical catalog record. loc',
+  archive: 'general. archives. digitized collection record. archive',
+  worldbank: 'raw data. country statistics. development indicator. worldbank',
+  bls: 'raw data. labor statistics. us time series. bls',
+  eurostat: 'raw data. regional statistics. european dataset. eurostat',
+  oecd: 'raw data. international statistics. comparative series. oecd',
+  usgs: 'raw data. seismic observations. dated earthquake event. usgs',
+  nws: 'raw data. weather. us forecast by place and date. nws',
+  openmeteo: 'raw data. weather. current local conditions. openmeteo',
+  gbif: 'raw data. biodiversity. species occurrence record. gbif',
+  inaturalist: 'raw data. biodiversity. field observation. inaturalist',
+};
+
+type ProfileDecision = { offset?: number; candidates: [string, number][] };
+
+// Compare sibling fields at one observed token position. A token compatible
+// with several siblings cannot be credited to any one of them.
+function profileBranches(sampled: string, choices: string[], decisions: ProfileDecision[], temperature: number) {
+  const branches = [];
+  for (const step of decisions) {
+    if (step.offset === undefined || step.offset > sampled.length) continue;
+    const prefix = sampled.slice(0, step.offset);
+    const possible = choices.filter(choice => choice.startsWith(prefix));
+    if (possible.length < 2) continue;
+    const fields = possible.map(choice => choice.split('. '));
+    const level = fields[0].findIndex((field, i) => fields.some(parts => parts[i] !== field));
+    if (level < 0) continue;
+    const labels = [...new Set(fields.map(parts => parts[level]))];
+    const masses = new Map<string, number>();
+    for (const [token, logp] of step.candidates) {
+      const matching = new Set(possible.flatMap((choice, i) => choice.startsWith(prefix + token) ? [fields[i][level]] : []));
+      if (matching.size !== 1) continue;
+      const [label] = matching;
+      masses.set(label, (masses.get(label) ?? 0) + Math.exp(logp));
+    }
+    if (!masses.size) continue;
+    const resolvedMass = [...masses.values()].reduce((sum, mass) => sum + mass, 0);
+    branches.push({ prefix, level, resolvedMass, choices: labels.map(label => {
+      const mass = masses.get(label);
+      const bestOther = Math.max(0, ...labels.filter(other => other !== label).map(other => masses.get(other) ?? 0));
+      return { label, observedMass: mass ?? null,
+        observedMargin: mass && bestOther ? temperature * Math.log(mass / bestOther) : null };
+    }) });
+  }
+  return branches;
+}
+
 type Event = { label: string; text: string; title?: string; url?: string };
 type Generate = (instructions: string, input: string, maxTokens: number, choices?: string[]) => Promise<{ text: string; finishReason: string | null; scores?: string }>;
 
@@ -302,15 +366,20 @@ export async function constrainedResearch(question: string, generate: Generate, 
     log({ label, text });
   }
   function cached<T>(key: unknown[], run: () => Promise<T>) {
-    return checkpoint ? checkpoint(JSON.stringify(['constrained-v2', ...key]), run) : run();
+    return checkpoint ? checkpoint(JSON.stringify(['constrained-v3', ...key]), run) : run();
   }
   async function ask(stage: string, prompt: string, input: string, choices?: string[]) {
     const reply = await cached([stage, prompt, input, choices], () =>
-      generate(prompt, `Question: ${subject}\n${input}`, choices ? 24 : stage === 'Query' ? 24 : 96, choices));
+      generate(prompt, `Question: ${subject}\n${input}`, stage === 'Source selection' ? 48 : choices || stage === 'Query' ? 24 : 96, choices));
     const value = reply.text.trim();
     const valid = (reply.finishReason === 'stop' || (stage === 'Query' && reply.finishReason === 'length')) && value && (!choices || choices.includes(value));
     record(stage, valid ? value : 'invalid_output');
-    if (choices) record('Choice scores', JSON.stringify({ stage, choices, sampled: value, scores: reply.scores ? JSON.parse(reply.scores) : null }));
+    if (choices) {
+      const scores = reply.scores ? JSON.parse(reply.scores) : null;
+      const branches = stage === 'Source selection' && scores
+        ? profileBranches(reply.text, choices, scores.decisions, scores.temperature) : undefined;
+      record('Choice scores', JSON.stringify({ stage, choices, sampled: value, scores, branches }));
+    }
     return valid ? value : '';
   }
   const review = (stage: string, criteria: string, input: string) =>
@@ -331,11 +400,13 @@ export async function constrainedResearch(question: string, generate: Generate, 
   const remaining = [...tools];
   const seen = new Set<string>();
   for (let sourceAttempt = 0; sourceAttempt < 2; sourceAttempt++) {
-    const sourceId = await ask('Source selection', 'Pick the source that can directly answer the question.', remaining.map(tool => `${tool.id}: ${tool.label}`).join('\n'), remaining.map(tool => tool.id));
-    const tool = remaining.find(candidate => candidate.id === sourceId);
+    const profiles = remaining.map(tool => sourceProfiles[tool.id]);
+    const selected = await ask('Source selection', '[choice-prompt=explicit] Pick the evidence profile that can directly answer the question. Return the full profile exactly.', profiles.join('\n'), profiles);
+    const tool = remaining.find(candidate => sourceProfiles[candidate.id] === selected);
     if (!tool) break;
+    record('Source adapter', tool.id);
     remaining.splice(remaining.indexOf(tool), 1);
-    if (await review('Source selection', 'Can this source type directly provide the fact requested?', tool.label) !== 'accept') continue;
+    if (await review('Source selection', 'Can this source type directly provide the fact requested?', selected) !== 'accept') continue;
 
     const tried = new Set<string>();
     for (let queryAttempt = 0; queryAttempt < 2; queryAttempt++) {
