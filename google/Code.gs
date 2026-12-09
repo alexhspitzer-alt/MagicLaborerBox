@@ -42,7 +42,11 @@ function queueRequest(request) {
     const ids = rows.filter(r => r[0]).map(r => String(r[0]));
     if (new Set(ids).size !== ids.length) throw new Error('Duplicate Job IDs. Give every row a unique ID.');
     const now = Date.now();
-    if (request.action === 'ping') return { ok: true, recoveryVersion: 1, spreadsheetUrl: ss.getUrl(), ...queuePreview_(rows) };
+    if (request.action === 'ping') return { ok: true, recoveryVersion: 1, addJobsVersion: 1, spreadsheetUrl: ss.getUrl(), ...queuePreview_(rows) };
+    if (request.action === 'addJobs') {
+      if (request.destination !== ss.getUrl()) throw new Error('Queue destination changed. Reconnect before sending drafts.');
+      return addJobs_(sheet, rows, request.jobs);
+    }
     if (request.action === 'setReady') {
       if (typeof request.jobId !== 'string' || !request.jobId || typeof request.ready !== 'boolean') {
         throw new Error('A job ID and its new ready state are required.');
@@ -139,4 +143,35 @@ function queuePreview_(rows) {
         input: String(row[3] ?? '').trim().slice(0, 200),
       })),
   };
+}
+
+// The caller holds the queue lock. A draft keeps its ID across timeouts and worker claims.
+function addJobs_(sheet, rows, jobs) {
+  if (!Array.isArray(jobs) || !jobs.length || jobs.length > 100) throw new Error('Send 1–100 jobs per request.');
+  const existing = new Set(rows.map(row => String(row[0])));
+  const seen = new Set(), additions = [];
+  for (const job of jobs) {
+    if (!job || !/^task-[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(job.id) || seen.has(job.id)) throw new Error('Invalid or repeated draft ID.');
+    seen.add(job.id);
+    if (!['Ready', 'Queued'].includes(job.status) || typeof job.instructions !== 'string' || !job.instructions.trim() ||
+        typeof job.input !== 'string' || typeof job.format !== 'string') throw new Error('Invalid task fields.');
+    if (job.maxTokens !== '' && (!Number.isInteger(job.maxTokens) || job.maxTokens < 1 || job.maxTokens > 2048)) throw new Error('Invalid token limit.');
+    if (job.format.startsWith('choice:')) {
+      const choices = job.format.slice(7).split('|').map(value => value.trim());
+      if (choices.length < 2 || choices.some(value => !value || /[\u0000-\u001f\u007f-\u009f]/.test(value)) ||
+          new Set(choices).size !== choices.length) throw new Error('Invalid fixed choices.');
+    } else if (!['text', 'json', 'research', 'research-constrained'].includes(job.format)) throw new Error('Unknown job format.');
+    if (job.format.startsWith('research') && !job.input.trim()) throw new Error('Research question required.');
+    const cells = [job.id, job.status, safeText_(job.instructions), safeText_(job.input), safeText_(job.format), job.maxTokens];
+    if (!existing.has(job.id)) additions.push(cells);
+  }
+  if (additions.length) {
+    const first = sheet.getLastRow() + 1;
+    const capacity = sheet.getMaxRows();
+    if (first + additions.length - 1 > capacity) sheet.insertRowsAfter(capacity, first + additions.length - 1 - capacity);
+    sheet.getRange(first, 3, additions.length, 3).setNumberFormat('@');
+    sheet.getRange(first, 1, additions.length, 6).setValues(additions);
+    SpreadsheetApp.flush();
+  }
+  return { ok: true, acknowledged: jobs.map(job => job.id), ...queuePreview_(rows.concat(additions)) };
 }

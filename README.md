@@ -19,6 +19,12 @@ If hosted somewhere other than `https://alexhspitzer-alt.github.io`, change `ALL
 
 The bridge uses a hidden HtmlService iframe and `google.script.run`, avoiding cross-origin fetch/CORS assumptions. Messages carry a random per-connection channel; both sides verify origins. Google authentication is used to deploy/authorize the script, not embedded in the static app. The worker key grants claim/heartbeat/completion access to this queue; it does not grant arbitrary spreadsheet editing.
 
+## Add tasks from the worker page
+
+Open **Add tasks to the queue** to build local drafts. The default is a forced-choice research question. Choose classic research, text, JSON, or fixed-choice classification from the same menu. Paste a list and check **Create one task per nonempty line**, or set **Runs per task** to repeat each input. A multiline input stays together when the box is clear. Job temperature is optional. Text, JSON, and classification also support a token limit.
+
+**Add to drafts** works offline without a loaded model. To generate related drafts, load a text model, enter one example, and use **Suggest variations with the local model**. Suggestions start unchecked. Drafts persist in this browser. Edit or select drafts and choose **Send to sheet** after connecting. Ready jobs can be claimed immediately. Queued jobs wait until marked ready. Retrying an interrupted send reuses the same job IDs and destination.
+
 ## Queue columns
 
 Keep the `Jobs` tab and these headers in their exact order:
@@ -109,4 +115,4 @@ connection and refuses an older bridge rather than silently leaving claims stran
 
 ### Queue research
 
-Add one row per question in **Jobs**. Give it a unique **Job ID**, set **Status** to `Ready`, put `Research question` in **Instructions**, enter the question in **Input**, and set **Output format** to `research`. Leave **Max output tokens** blank. Load a text model, connect to Sheets, and start the worker. The answer, sources and research log appear in **Result**. A search that finds no supporting passage is marked **Needs review**. The **Find sources** form runs a one-off search in the browser.
+Add one row per question in **Jobs**. Give it a unique **Job ID**, set **Status** to `Ready`, put `Research question` in **Instructions**, enter the question in **Input**, and set **Output format** to `research`. Leave **Max output tokens** blank. Load a text model, connect to Sheets, and start the worker. The answer, sources and research log appear in **Result**. A search that finds no supporting passage is marked **Needs review**. For the current forced-choice research workflow use `research-constrained`; `research` selects the classic workflow.

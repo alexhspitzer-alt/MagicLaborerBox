@@ -1,4 +1,5 @@
 import { research, constrainedResearch } from './research';
+import { installTaskBuilder } from './task-builder';
 import { installLaborer } from './laborer';
 import type { Job } from './queue-client';
 import './style.css';
@@ -74,10 +75,11 @@ try {
   }
   selected = remembered[mode]; messages = readChat();
 } catch (error) { ui.error(error); }
+let updateBuilder: (() => void) | undefined;
 const inference = new Inference(error => { loaded = false; ui.error(error); controls(); });
 const imageInference = new ImageInference();
 function controls(generating = false) {
-  element<HTMLButtonElement>('research-start').disabled = !loaded || mode !== 'text' || busy || laborerLocked;
+  updateBuilder?.();
   ui.controls(loaded, busy || laborerLocked, supported, generating);
   chatTemperature.disabled = mode !== 'text' || busy || laborerLocked;
   element('chat-temperature-setting').hidden = mode !== 'text';
@@ -260,6 +262,8 @@ element('clear').addEventListener('click', async () => {
   finally { busy = false; controls(); }
 });
 
+const temperaturePrefix = /^\[temperature=(0(?:\.\d+)?|1(?:\.\d+)?|2(?:\.0+)?)\]\s*/;
+
 async function generateJob(job: Pick<Job, 'id' | 'instructions' | 'input' | 'maxTokens'>, onText: (text: string) => void, temperatureOverride?: number, choices?: readonly string[]) {
   if (!loaded || mode !== 'text') throw new Error('Load a text model to process jobs.');
   const requestedTokens = Math.floor(job.maxTokens);
@@ -267,7 +271,7 @@ async function generateJob(job: Pick<Job, 'id' | 'instructions' | 'input' | 'max
   const model = getModel(selected);
   const limit = model.contextTokens ?? CONTEXT_SIZE;
   const comicJob = job.id.startsWith('comic-');
-  const temperatureTag = job.instructions.match(/^\[temperature=(0(?:\.\d+)?|1(?:\.\d+)?|2(?:\.0+)?)\]\s*/);
+  const temperatureTag = job.instructions.match(temperaturePrefix);
   const assignedTemperature = temperatureTag ? Number(temperatureTag[1]) : job.id.startsWith('neurobook-') ? 0.9 : comicJob ? 1.1 : 0.1;
   const temperature = temperatureOverride ?? assignedTemperature;
   const instructions = temperatureTag ? job.instructions.slice(temperatureTag[0].length).trim() : job.instructions.trim();
@@ -306,7 +310,9 @@ function runResearch(question: string, report: Parameters<typeof research>[2], t
   }, report, checkpoint);
 }
 
-installLaborer({
+let destination = '', canAddJobs = false;
+const addJobs = installLaborer({
+  connectionChanged(target, supported) { destination = target; canAddJobs = supported; updateBuilder?.(); },
   available: () => supported && loaded && mode === 'text' && !busy,
   lock: value => { laborerLocked = value; controls(); },
   async generate(job: Job, onText, temperatureOverride, choices) {
@@ -315,7 +321,9 @@ installLaborer({
     const question = job.input.trim() || job.instructions.trim();
     // The queue recovers the same lease after a reload. Replay completed research steps for that lease.
     const storageKey = 'magic-laborer.research-checkpoint.v1';
-    const identity = JSON.stringify([job.id, job.lease, selected, question, temperatureOverride]);
+    const tag = job.instructions.match(temperaturePrefix);
+    const researchTemperature = temperatureOverride ?? (tag ? Number(tag[1]) : undefined);
+    const identity = JSON.stringify([job.id, job.lease, selected, question, researchTemperature]);
     let steps: Record<string, unknown> = {};
     try {
       const saved = JSON.parse(localStorage.getItem(storageKey) || 'null');
@@ -335,50 +343,26 @@ installLaborer({
       if (entry.url && entry.title) sources.push(`[${sources.length + 1}] ${entry.title} · ${entry.url}`);
       if (entry.label !== 'Answer and gaps' && entry.label !== 'Result') return;
       onText([entry.text, ...(sources.length ? ['Sources', ...sources] : [])].join('\n'));
-    }, temperatureOverride, checkpoint, format === 'research-constrained');
+    }, researchTemperature, checkpoint, format === 'research-constrained');
     return { finishReason, model: selected };
   },
 });
 
-element<HTMLFormElement>('research-form').addEventListener('submit', async event => {
-  event.preventDefault();
-  if (!loaded || mode !== 'text' || busy || laborerLocked) return;
-  const field = element<HTMLInputElement>('research-question');
-  const question = field.value.trim();
-  if (!question) return;
-  const status = element('research-status');
-  const trace = element('research-trace');
-  trace.replaceChildren();
-  busy = true;
-  field.disabled = true;
-  controls();
-  try {
-    await runResearch(question, entry => {
-      const row = document.createElement('li');
-      const heading = document.createElement('strong');
-      heading.textContent = entry.label;
-      row.append(heading);
-      if (entry.url && entry.title) {
-        const link = document.createElement('a');
-        link.href = entry.url;
-        link.textContent = entry.title;
-        link.target = '_blank';
-        link.rel = 'noopener noreferrer';
-        row.append(' · ', link);
-      }
-      const output = document.createElement('div');
-      output.style.whiteSpace = 'pre-wrap';
-      output.textContent = entry.text;
-      row.append(output);
-      trace.append(row);
-      status.textContent = entry.label;
-    });
 
-  } catch (error) {
-    status.textContent = error instanceof Error ? error.message : String(error);
-  } finally {
-    busy = false;
-    field.disabled = false;
-    controls();
-  }
+updateBuilder = installTaskBuilder({
+  connection: () => ({ destination, canAddJobs }),
+  canSuggest: () => loaded && mode === 'text' && !busy && !laborerLocked,
+  addJobs,
+  async suggest(run) {
+    if (!loaded || mode !== 'text' || busy || laborerLocked) throw new Error('Load an idle text model for suggestions.');
+    busy = true; controls();
+    try {
+      await run(async (instructions, input) => {
+        let text = '';
+        const { finishReason } = await generateJob({ id: 'task-variation', instructions, input, maxTokens: 128 }, part => { text += part; }, 0.9);
+        return finishReason === 'stop' ? text.trim() : '';
+      });
+    } finally { busy = false; controls(); }
+  },
 });
+updateBuilder();

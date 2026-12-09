@@ -5,10 +5,11 @@ import vm from 'node:vm';
 const headers = ['Job ID', 'Status', 'Instructions', 'Input', 'Output format', 'Max output tokens', 'Result', 'Worker', 'Lease until', 'Lease token', 'Attempts', 'Model', 'Finish reason', 'Updated', 'Error', 'Review'];
 function queue() {
   const data = [headers.slice(), ['job-1', 'Ready', 'Extract animals', 'A dog.', 'json', 128, '', '', '', '', 0, '', '', '', '', '']];
-  const sheet = { getLastRow: () => data.length, getRange(row, col, height = 1, width = 1) {
+  const sheet = { getLastRow: () => data.length, getMaxRows: () => 1000, getRange(row, col, height = 1, width = 1) {
     return { getValues: () => data.slice(row - 1, row - 1 + height).map(r => r.slice(col - 1, col - 1 + width)),
+      setNumberFormat() {},
       setValue(value) { data[row - 1][col - 1] = value; },
-      setValues(values) { values.forEach((r, y) => r.forEach((v, x) => { data[row - 1 + y][col - 1 + x] = v; })); } };
+      setValues(values) { values.forEach((r, y) => r.forEach((v, x) => { (data[row - 1 + y] ??= [])[col - 1 + x] = v; })); } };
   } };
   const properties = { WORKER_TOKEN: 'secret', SPREADSHEET_ID: 'queue' };
   const context = vm.createContext({ Date, Set, PropertiesService: { getScriptProperties: () => ({ getProperty: key => properties[key], setProperty: (key, value) => { properties[key] = value; } }) },
@@ -150,4 +151,28 @@ test('release cannot disturb completed work or another owner', () => {
   const next = q2.request('claim', { worker: 'other' }).job;
   q2.request('releaseClaim', { claimId });
   assert.equal(q2.data[1][9], next.lease); assert.equal(q2.data[1][1], 'Working');
+});
+
+test('composer appends validated drafts once, even when a worker claimed one before the retry', () => {
+  const q = queue();
+  const info = q.request('ping');
+  assert.equal(info.addJobsVersion, 1);
+  const job = { id: 'task-' + crypto.randomUUID(), instructions: 'Research question', input: 'How long is a Martian year?', status: 'Ready', format: 'research-constrained', maxTokens: '' };
+  const held = { ...job, id: 'task-' + crypto.randomUUID(), format: 'choice:YES|NO', instructions: 'Classify it', input: '=1+1', maxTokens: 32, status: 'Queued' };
+  const write = { jobs: [job, held], destination: info.spreadsheetUrl };
+  assert.throws(() => q.request('addJobs', { ...write, destination: 'wrong' }), /destination/);
+  assert.throws(() => q.request('addJobs', { ...write, token: 'wrong' }), /key/);
+  assert.throws(() => q.request('addJobs', { ...write, jobs: [job, job] }), /repeated/);
+  assert.throws(() => q.request('addJobs', { ...write, jobs: [job, { ...held, format: 'choice:YES|YES' }] }), /choices/);
+  assert.equal(q.data.length, 2);
+  const first = q.request('addJobs', write);
+  assert.deepEqual(Array.from(first.acknowledged), [job.id, held.id]);
+  assert.equal(first.ready, 2);
+  assert.equal(q.data[3][3], "'=1+1");
+  q.request('claim');
+  assert.equal(q.request('claim').job.id, job.id);
+  const retry = q.request('addJobs', write);
+  assert.equal(retry.ready, 0); assert.equal(q.data.length, 4);
+  assert.equal(q.data[2][1], 'Working'); assert.equal(q.data[3][1], 'Queued');
+  assert.equal(q.request('claim').job, null);
 });

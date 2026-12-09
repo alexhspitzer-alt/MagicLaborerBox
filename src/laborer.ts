@@ -1,4 +1,4 @@
-import { QueueClient, type Job, type Reply } from './queue-client';
+import { QueueClient, type Job, type NewJob, type Reply } from './queue-client';
 import { element } from './ui';
 const SETTINGS = 'magic-laborer.settings.v1', OUTBOX = 'magic-laborer.outbox.v1';
 const RETAINED = 'magic-laborer.retained-result.v1';
@@ -10,11 +10,13 @@ type Host = {
   available: () => boolean;
   generate: (job: Job, onText: (text: string) => void, temperatureOverride?: number, choices?: readonly string[]) => Promise<{ finishReason: string | null; model: string; scores?: string }>;
   lock: (locked: boolean) => void;
+  connectionChanged?: (destination: string, canAdd: boolean) => void;
 };
 export function installLaborer(host: Host) {
   let client: QueueClient | undefined, active = false, pauseRequested = false, wake: WakeLockSentinel | undefined;
   let endpoint = '', worker = '', connected = false;
   let previewBusy = false;
+  let destination = '';
   let singleTabLock: (() => void) | undefined;
   const status = (text: string) => { element('queue-status').textContent = text; };
   const temperature = element<HTMLInputElement>('queue-temperature');
@@ -112,6 +114,7 @@ export function installLaborer(host: Host) {
   controls();
   element('queue-connect').addEventListener('click', async () => {
     if (active || previewBusy) return;
+    destination = ''; host.connectionChanged?.('', false);
     connected = false; client?.close(); client = undefined; controls();
     preview.hidden = true;
     preview.open = false;
@@ -132,6 +135,8 @@ export function installLaborer(host: Host) {
         const link = element<HTMLAnchorElement>('queue-sheet'); link.href = info.spreadsheetUrl; link.hidden = false;
       }
       connected = true;
+      destination = info.spreadsheetUrl || endpoint;
+      host.connectionChanged?.(destination, info.addJobsVersion === 1);
       upcoming.disabled = false;
       previewStatus.textContent = '';
       renderPreview(info);
@@ -307,6 +312,15 @@ export function installLaborer(host: Host) {
     }
   });
 
+  return async function addJobs(target: string, jobs: NewJob[]) {
+    const bridge = client;
+    if (!bridge || !connected || destination !== target) throw new Error('Reconnect to the original queue and retry.');
+    const reply = await bridge.request('addJobs', { destination: target, jobs });
+    if (!reply.ok || reply.acknowledged?.length !== jobs.length || jobs.some((job, i) => job.id !== reply.acknowledged?.[i])) {
+      throw new Error('The bridge did not acknowledge this batch. Reconnect and retry.');
+    }
+    if (bridge === client) renderPreview(reply);
+  };
 }
 const delay = (ms: number) => new Promise<void>(resolve => window.setTimeout(resolve, ms));
 

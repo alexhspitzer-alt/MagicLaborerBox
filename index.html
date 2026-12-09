@@ -60,17 +60,48 @@
       <p id="queue-job"></p><pre id="queue-output" aria-label="Current job output"></pre>
       <div class="queue-actions"><button id="queue-download" class="secondary">Download pending result</button><button id="queue-discard" class="secondary">Remove pending result</button></div>
     </section>
-    <section class="panel queue" aria-label="Source research">
-      <h2>Source research</h2>
-      <form id="research-form">
-        <label for="research-question">Research question
-          <input id="research-question" required maxlength="180">
-        </label>
-        <button id="research-start" disabled>Find sources</button>
-      </form>
-      <p id="research-status" role="status">Load a text model to start.</p>
-      <ol id="research-trace"></ol>
-    </section>
+    <details class="panel queue task-builder" id="task-builder">
+      <summary>Add tasks to the queue</summary>
+      <div class="builder-body">
+        <form id="task-form">
+          <fieldset id="task-fields">
+            <div class="builder-grid">
+              <label>Task type<select id="task-type">
+                <option value="research-constrained">Research question · forced choice</option>
+                <option value="research">Research question · classic</option>
+                <option value="text">Text generation or extraction</option>
+                <option value="choice">Fixed-choice classification</option>
+                <option value="json">JSON output</option>
+              </select></label>
+              <label>Queue status<select id="task-status"><option value="Ready">Ready · run with the batch</option><option value="Queued">Queued · hold for later</option></select></label>
+            </div>
+            <label id="task-instructions-label" hidden>Instructions<textarea id="task-instructions" rows="2" placeholder="What should the worker do for each input?"></textarea></label>
+            <label id="task-choices-label" hidden>Allowed choices · one per line<textarea id="task-choices" rows="2" placeholder="YES&#10;NO"></textarea></label>
+            <label><span id="task-input-label">Research question</span><textarea id="task-input" rows="3" placeholder="How long does Mars take to orbit the Sun?"></textarea></label>
+            <label class="builder-check"><input type="checkbox" id="task-lines"> Create one task per nonempty line</label>
+            <details class="task-options"><summary>Batch and model settings</summary>
+              <div class="builder-grid">
+                <label>Runs per task<input id="task-runs" type="number" min="1" max="300" value="1" required></label>
+                <label>Job temperature<input id="task-temp" type="number" min="0" max="2" step="any" placeholder="Worker default"></label>
+                <label id="task-tokens-label" hidden>Max output tokens<input id="task-tokens" type="number" min="1" max="2048" placeholder="Worker default"></label>
+              </div>
+            </details>
+            <div class="queue-actions"><button id="task-stage">Add to drafts</button><button id="task-cancel" type="button" class="secondary" hidden>Cancel edit</button></div>
+          </fieldset>
+        </form>
+        <details class="task-options" id="task-variation-options"><summary>Suggest variations with the local model</summary>
+          <label>Number of suggestions<input id="task-variation-count" type="number" min="1" max="30" value="5" required></label>
+          <div class="queue-actions"><button id="task-suggest" type="button" class="secondary" disabled>Draft variations</button><button id="task-stop" type="button" class="secondary" hidden>Stop after this suggestion</button></div>
+          <p id="task-model-hint" class="hint">Load a text model for suggestions.</p>
+        </details>
+        <h3 id="task-draft-count">Local drafts</h3>
+        <label class="builder-check" id="task-select-label" hidden><input id="task-select-all" type="checkbox"> Select all drafts</label>
+        <ul id="task-drafts" aria-labelledby="task-draft-count"></ul>
+        <div class="queue-actions"><button id="task-send" disabled>Send to sheet</button><button id="task-remove" class="secondary" disabled>Remove selected drafts</button></div>
+        <p id="task-destination" class="hint">Connect to Google to send drafts.</p>
+        <p id="task-feedback" role="status"></p>
+      </div>
+    </details>
     <section class="panel terminal" aria-label="Local chat">
       <div class="terminal-head"><span id="terminal-title">CONVERSATION / LOCAL</span><button id="clear" class="secondary">New chat</button></div>
       <div id="messages" aria-label="Conversation" aria-busy="false"><p class="empty">The box is quiet.<br><span>Load the model, then give it something to think about.</span></p></div>
