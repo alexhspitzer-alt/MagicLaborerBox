@@ -366,7 +366,7 @@ export async function constrainedResearch(question: string, generate: Generate, 
     log({ label, text });
   }
   function cached<T>(key: unknown[], run: () => Promise<T>) {
-    return checkpoint ? checkpoint(JSON.stringify(['constrained-v6', ...key]), run) : run();
+    return checkpoint ? checkpoint(JSON.stringify(['constrained-v7', ...key]), run) : run();
   }
   async function ask(stage: string, prompt: string, input: string, choices?: string[]) {
     const reply = await cached([stage, prompt, input, choices], () =>
@@ -393,6 +393,12 @@ export async function constrainedResearch(question: string, generate: Generate, 
     return finish('The question needs clarification or is outside this workflow.', 'no_evidence');
   }
 
+  const evidenceNeeded = await ask(
+    'Evidence needed',
+    'In one short sentence, describe the kind of record or passage that would answer the research question and what it would need to contain. Describe the evidence before choosing a source.',
+    '',
+  );
+
   const keywords = (text: string) => text.toLowerCase().match(/[a-z]{3,}/g) ?? [];
   const generic = new Set(['the', 'and', 'for', 'how', 'what', 'which', 'when', 'where', 'does', 'more', 'than', 'much', 'long', 'one']);
   const anchors = keywords(subject).filter(word => !generic.has(word));
@@ -401,7 +407,7 @@ export async function constrainedResearch(question: string, generate: Generate, 
   const seen = new Set<string>();
   for (let sourceAttempt = 0; sourceAttempt < 2; sourceAttempt++) {
     const profiles = remaining.map(tool => sourceProfiles[tool.id]);
-    const selected = await ask('Source selection', '[choice-prompt=explicit] Pick the evidence profile that can directly answer the question. Return the full profile exactly.', profiles.join('\n'), profiles);
+    const selected = await ask('Source selection', '[choice-prompt=explicit] Pick the evidence profile that can directly answer the question. Return the full profile exactly.', [evidenceNeeded && `Evidence needed: ${clip(evidenceNeeded, 240)}`, profiles.join('\n')].filter(Boolean).join('\n'), profiles);
     const tool = remaining.find(candidate => sourceProfiles[candidate.id] === selected);
     if (!tool) break;
     record('Source adapter', tool.id);
