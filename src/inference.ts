@@ -58,10 +58,13 @@ export class Inference {
             });
             const choice = result.choices[0];
             const steps = choice?.logprobs?.content ?? [];
+            let textOffset = 0;
             const decisions = steps.flatMap((step, index) => {
+              const offset = textOffset;
+              textOffset += step.token.length;
               const candidates = (step.top_logprobs ?? []).filter(t => Number.isFinite(t.logprob) && t.logprob > -9999);
               return index === 0 || candidates.length > 1
-                ? [{ index, token: step.token, candidates: candidates.map(t => [t.token, t.logprob]) }] : [];
+                ? [{ index, offset, token: step.token, candidates: candidates.map(t => [t.token, t.logprob]) }] : [];
             });
             const first = steps[0]?.top_logprobs ?? [];
             const t = first.find(v => v.token === 'true')?.logprob;
