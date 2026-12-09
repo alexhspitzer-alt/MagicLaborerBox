@@ -360,8 +360,8 @@ export async function constrainedResearch(question: string, generate: Generate, 
   function cached<T>(key: unknown[], run: () => Promise<T>) {
     return checkpoint ? checkpoint(JSON.stringify(['constrained-v9', ...key]), run) : run();
   }
-  async function ask(stage: string, prompt: string, input: string, choices?: string[]) {
-    const maxTokens = stage === 'Source selection' || stage === 'Query plan' ? 48 : choices || stage === 'Query' ? 24 : 96;
+  async function ask(stage: string, prompt: string, input: string, choices?: string[], onBranches?: (branches: ReturnType<typeof profileBranches>, temperature: number) => void) {
+    const maxTokens = stage === 'Source selection' || stage === 'Source selection within category' || stage === 'Query plan' ? 48 : choices || stage === 'Query' ? 24 : 96;
     const reply = await cached([stage, prompt, input, choices], () =>
       generate(prompt, `Question: ${subject}\n${input}`, maxTokens, choices));
     const value = reply.text.trim();
@@ -372,6 +372,7 @@ export async function constrainedResearch(question: string, generate: Generate, 
       const scores = reply.scores ? JSON.parse(reply.scores) : null;
       const branches = stage === 'Source selection' && scores
         ? profileBranches(reply.text, choices, scores.decisions, scores.temperature) : undefined;
+      if (branches && scores) onBranches?.(branches, scores.temperature);
       record('Choice scores', JSON.stringify({ stage, choices, sampled: value, scores, branches }));
     }
     return valid ? value : '';
@@ -404,7 +405,30 @@ export async function constrainedResearch(question: string, generate: Generate, 
   const seen = new Set<string>();
   for (let sourceAttempt = 0; sourceAttempt < 2; sourceAttempt++) {
     const profiles = remaining.map(tool => sourceProfiles[tool.id]);
-    const selected = await ask('Source selection', '[choice-prompt=explicit] Pick the evidence profile that can directly answer the question. Return the full profile exactly.', [evidenceNeeded && `Evidence needed: ${clip(evidenceNeeded, 400)}`, profiles.join('\n')].filter(Boolean).join('\n'), profiles);
+    const sourcePrompt = '[choice-prompt=explicit] Pick the evidence profile that can directly answer the question. Return the full profile exactly.';
+    const sourceContext = [evidenceNeeded && `Evidence needed: ${clip(evidenceNeeded, 400)}`, profiles.join('\n')].filter(Boolean).join('\n');
+    let categoryMasses: ReturnType<typeof profileBranches>[number]['choices'] = [];
+    const sampled = await ask('Source selection', sourcePrompt, sourceContext, profiles, (branches, temperature) => {
+      if (temperature > 0) categoryMasses = branches.find(branch => branch.level === 0 && branch.prefix === '')?.choices ?? [];
+    });
+    let selected = sampled;
+    if (sampled && categoryMasses.filter(choice => choice.observedMass).length > 1) {
+      const weights = categoryMasses.map(({ label, observedMass }) => ({
+        label,
+        weight: (observedMass ?? 0) * (label === 'reference' ? 2 : label === 'raw data' ? 0.5 : 1),
+      }));
+      const total = weights.reduce((sum, choice) => sum + choice.weight, 0);
+      const category = await cached(['source-category-odds-v1', sourceContext, sampled, weights], async () => {
+        let draw = Math.random() * total;
+        return weights.find(choice => (draw -= choice.weight) < 0)?.label ?? sampled.split('. ', 1)[0];
+      });
+      record('Source category odds', JSON.stringify({ sampled: sampled.split('. ', 1)[0], selected: category,
+        probabilities: weights.map(({ label, weight }) => [label, weight / total]) }));
+      if (!sampled.startsWith(category + '. ')) {
+        const eligible = profiles.filter(profile => profile.startsWith(category + '. '));
+        selected = await ask('Source selection within category', sourcePrompt, sourceContext, eligible) || sampled;
+      }
+    }
     const tool = remaining.find(candidate => sourceProfiles[candidate.id] === selected);
     if (!tool) break;
     record('Source adapter', tool.id);
