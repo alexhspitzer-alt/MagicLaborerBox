@@ -222,7 +222,7 @@ export function installLaborer(host: Host) {
             if (choices && result.scores && resultStatus === 'Done') error = result.scores;
             if (choices && resultStatus === 'Done' && !choices.includes(output)) {
               resultStatus = 'Needs review';
-              error = 'Output is not one of the allowed choices.';
+              error = reachedTokenLimit ? 'Output was truncated before completing an allowed choice.' : 'Output is not one of the allowed choices.';
             }
           }
           if (lostLease) { resultStatus = 'Needs review'; error = 'The job lease was lost during generation.'; }
