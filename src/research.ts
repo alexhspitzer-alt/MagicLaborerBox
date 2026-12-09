@@ -366,13 +366,13 @@ export async function constrainedResearch(question: string, generate: Generate, 
     log({ label, text });
   }
   function cached<T>(key: unknown[], run: () => Promise<T>) {
-    return checkpoint ? checkpoint(JSON.stringify(['constrained-v7', ...key]), run) : run();
+    return checkpoint ? checkpoint(JSON.stringify(['constrained-v8', ...key]), run) : run();
   }
   async function ask(stage: string, prompt: string, input: string, choices?: string[]) {
     const reply = await cached([stage, prompt, input, choices], () =>
-      generate(prompt, `Question: ${subject}\n${input}`, stage === 'Source selection' ? 48 : choices || stage === 'Query' ? 24 : 96, choices));
+      generate(prompt, `Question: ${subject}\n${input}`, stage === 'Source selection' || stage === 'Evidence needed' ? 48 : choices || stage === 'Query' ? 24 : 96, choices));
     const value = reply.text.trim();
-    const valid = (reply.finishReason === 'stop' || (stage === 'Query' && reply.finishReason === 'length')) && value && (!choices || choices.includes(value));
+    const valid = (reply.finishReason === 'stop' || ((stage === 'Query' || stage === 'Evidence needed') && reply.finishReason === 'length')) && value && (!choices || choices.includes(value));
     record(stage, valid ? value : 'invalid_output');
     if (choices) {
       const scores = reply.scores ? JSON.parse(reply.scores) : null;
