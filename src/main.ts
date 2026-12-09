@@ -301,8 +301,8 @@ async function generateJob(job: Pick<Job, 'id' | 'instructions' | 'input' | 'max
 function runResearch(question: string, report: Parameters<typeof research>[2], temperature = 0.5, checkpoint?: Parameters<typeof research>[3], constrained = false) {
   return (constrained ? constrainedResearch : research)(question, async (instructions, input, maxTokens, choices) => {
     let answer = '';
-    const { finishReason } = await generateJob({ id: 'research', instructions, input, maxTokens }, delta => { answer += delta; }, temperature, choices);
-    return { text: answer, finishReason };
+    const { finishReason, scores } = await generateJob({ id: 'research', instructions, input, maxTokens }, delta => { answer += delta; }, temperature, choices);
+    return { text: answer, finishReason, scores };
   }, report, checkpoint);
 }
 
