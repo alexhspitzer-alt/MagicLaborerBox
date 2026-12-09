@@ -361,8 +361,9 @@ export async function constrainedResearch(question: string, generate: Generate, 
     return checkpoint ? checkpoint(JSON.stringify(['constrained-v9', ...key]), run) : run();
   }
   async function ask(stage: string, prompt: string, input: string, choices?: string[]) {
+    const maxTokens = stage === 'Source selection' || stage === 'Query plan' ? 48 : choices || stage === 'Query' ? 24 : 96;
     const reply = await cached([stage, prompt, input, choices], () =>
-      generate(prompt, `Question: ${subject}\n${input}`, stage === 'Source selection' ? 48 : choices || stage === 'Query' ? 24 : 96, choices));
+      generate(prompt, `Question: ${subject}\n${input}`, maxTokens, choices));
     const value = reply.text.trim();
     const valid = (reply.finishReason === 'stop' || (!choices && reply.finishReason === 'length')) && value && (!choices || choices.includes(value));
     record(stage, valid ? value : 'invalid_output');
@@ -410,9 +411,14 @@ export async function constrainedResearch(question: string, generate: Generate, 
     remaining.splice(remaining.indexOf(tool), 1);
     if (await review('Source selection', 'Can this source type directly provide the fact requested?', selected) !== 'accept') continue;
 
+    const queryPlan = await ask(
+      'Query plan',
+      'Write one short search note. Identify the subject and the terms this source would use for the requested fact. Follow its input format. Leave the answer for retrieval.',
+      [`Source: ${tool.label}. ${tool.hint}`, evidenceNeeded && `Evidence needed: ${clip(evidenceNeeded, 240)}`].filter(Boolean).join('\n'),
+    );
     const tried = new Set<string>();
     for (let queryAttempt = 0; queryAttempt < 2; queryAttempt++) {
-      const query = await ask('Query', `Write only the lookup query, on one line, in at most 12 words. Preserve the subject and the fact requested. Omit introductions, quotes, and explanations. ${tool.hint}`, `Source: ${tool.label}\nPrevious queries: ${[...tried].join(' / ')}`);
+      const query = await ask('Query', `Write only the lookup query, on one line, in at most 12 words. Preserve the subject and the fact requested. Omit introductions, quotes, and explanations. ${tool.hint}`, [`Source: ${tool.label}`, queryPlan && `Search note: ${clip(queryPlan, 240)}`, tried.size && `Previous queries: ${[...tried].join(' / ')}`].filter(Boolean).join('\n'));
       if (!query || query.length > 240 || /[\r\n]/.test(query) || tried.has(query.toLowerCase())) {
         record('Query validation', 'invalid_or_duplicate');
         continue;
