@@ -372,8 +372,9 @@ export async function constrainedResearch(question: string, generate: Generate, 
     const reply = await cached([stage, prompt, input, choices], () =>
       generate(prompt, `Question: ${subject}\n${input}`, stage === 'Source selection' ? 48 : choices || stage === 'Query' ? 24 : 96, choices));
     const value = reply.text.trim();
-    const valid = (reply.finishReason === 'stop' || ((stage === 'Query' || stage === 'Evidence needed') && reply.finishReason === 'length')) && value && (!choices || choices.includes(value));
+    const valid = (reply.finishReason === 'stop' || (!choices && reply.finishReason === 'length')) && value && (!choices || choices.includes(value));
     record(stage, valid ? value : 'invalid_output');
+    if (valid && reply.finishReason === 'length') record(stage + ' limit', 'partial_output_retained');
     if (choices) {
       const scores = reply.scores ? JSON.parse(reply.scores) : null;
       const branches = stage === 'Source selection' && scores
