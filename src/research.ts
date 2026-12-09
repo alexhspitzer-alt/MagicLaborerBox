@@ -382,8 +382,11 @@ export async function constrainedResearch(question: string, generate: Generate, 
     return status;
   }
   const scope = await ask('Question', 'Can this be answered by looking up public evidence?', '', ['lookup', 'clarify', 'unsupported']);
-  if (scope !== 'lookup' || await review('Question', 'Is this a specific research question with a clear subject and requested fact?', `Plan: ${scope}`) !== 'accept') {
-    return finish('The question needs clarification or is outside this workflow.', 'no_evidence');
+  const questionReview = scope === 'lookup'
+    ? await review('Question', 'Is this a specific research question with a clear subject and requested fact?', `Plan: ${scope}`)
+    : null;
+  if (scope !== 'lookup' || questionReview !== 'accept') {
+    record('Question action', 'try_anyway');
   }
 
   const evidenceNeeded = await ask(
