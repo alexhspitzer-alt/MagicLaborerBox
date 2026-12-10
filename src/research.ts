@@ -41,18 +41,50 @@ const sourceProfiles: Record<string, string> = {
   inaturalist: 'raw data. biology. inaturalist: research-grade species observation records',
 };
 
-// Each first word identifies one score band, even when the rest of a path is unvisited.
-const reviewAspects = ['the requested fact', 'the specific question', 'the required detail',
-  'the subject', 'the scope', 'the requested evidence', 'the topic',
-  'the information needed', 'the kind of record needed', 'the question as posed', 'the evidence sought'];
+// Band membership is scoring metadata. Only the completions enter the grammar.
 const reviewBands = [
-  { label: 'yes', templates: ['directly addresses', 'is a strong fit for', 'is well suited to'] },
-  { label: 'maybe', templates: ['might address', 'could partly cover', 'has an uncertain fit with'] },
-  { label: 'no', templates: ['is a poor fit for', 'is very unlikely to cover', 'falls well outside the scope of'] },
+  { label: 'relevant', phrases: [
+    "directly relevant", "highly relevant", "particularly pertinent",
+    "especially useful", "clearly germane", "plainly relevant",
+    "central", "crucial", "essential",
+    "vital", "integral", "fundamental",
+    "indispensable", "key", "valuable",
+    "important", "helpful", "useful",
+    "pertinent", "germane", "relevant",
+    "closely related", "strongly connected", "ideally suited",
+    "well suited", "immediately applicable", "uniquely valuable",
+    "expressly applicable", "demonstrably relevant", "substantially relevant",
+    "materially relevant", "decidedly useful", "exceptionally pertinent",
+  ] },
+  { label: 'ambivalent', phrases: [
+    "possibly relevant", "potentially useful", "partially relevant",
+    "somewhat related", "indirectly relevant", "conditionally relevant",
+    "occasionally useful", "sometimes relevant", "perhaps pertinent",
+    "arguably relevant", "moderately useful", "loosely related",
+    "broadly related", "generally related", "tentatively applicable",
+    "conceivably useful", "provisionally relevant", "intermittently relevant",
+    "unevenly applicable", "variably relevant", "selectively applicable",
+    "partly useful", "imperfectly suited", "approximately relevant",
+    "contextually relevant", "incidentally useful", "peripherally relevant",
+    "tangentially related", "remotely connected", "of uncertain relevance",
+    "open to interpretation as relevant", "hard to classify as relevant", "ambiguous in its relation",
+    "unclear in its connection",
+  ] },
+  { label: 'pessimistic', phrases: [
+    "irrelevant", "unrelated", "inapplicable",
+    "extraneous", "immaterial", "unimportant",
+    "unhelpful", "unsuited", "peripheral at best",
+    "tangential at best", "poorly suited", "barely relevant",
+    "scarcely related", "hardly pertinent", "minimally useful",
+    "largely irrelevant", "mostly unrelated", "entirely irrelevant",
+    "wholly unrelated", "completely irrelevant", "totally unrelated",
+    "utterly irrelevant", "profoundly irrelevant", "exceptionally ill suited",
+    "decisively irrelevant", "patently irrelevant", "manifestly unrelated",
+    "obviously irrelevant", "demonstrably unrelated", "virtually irrelevant",
+    "effectively unrelated", "essentially irrelevant", "unlikely to be relevant",
+  ] },
 ];
-const reviewField = reviewBands.flatMap(({ label, templates }) =>
-  templates.flatMap(template => reviewAspects.map(aspect => `${label}. this source ${template} ${aspect}.`)));
-reviewField.push('maybe. the available description leaves the fit unclear.');
+const reviewField = reviewBands.flatMap(band => band.phrases);
 
 type ProfileDecision = { offset?: number; candidates: [string, number][] };
 
@@ -469,21 +501,27 @@ export async function constrainedResearch(question: string, generate: Generate, 
       record('Source selection review', 'auto.accept after five failed reviews');
     } else {
       const sourceOutputs = selected.slice(selected.indexOf(': ') + 2);
-      const instruction = '[choice-prompt=explicit] Could this source supply the evidence to answer the question? Judge the retrieval capability described. Begin with yes, maybe, or no and complete the assessment.';
-      const context = `Source: ${tool.label}\nProvides: ${sourceOutputs}`;
-      const reply = await cached(['source-review-field-v1', subject, context, reviewField], () =>
-        generate(instruction, `Question: ${subject}\n${context}`, 32, reviewField));
+      const instruction = '[choice-prompt=explicit] Fill the blank with the phrase that completes the sentence accurately. Return only the missing phrase.';
+      const context = `${tool.label} (which provides ${sourceOutputs}) contains information that is ____ to answering this question: "${subject}"`;
+      const reply = await cached(['source-review-completion-v2', context, reviewField], () =>
+        generate(instruction, context, 32, reviewField));
       const sampled = reply.text.trim();
       const scores = reply.scores ? JSON.parse(reply.scores) : null;
-      const branches = profileBranches(sampled, reviewField, scores?.decisions ?? [], scores?.temperature ?? 0);
-      const root = branches.find(branch => branch.prefix === '' && branch.level === 0);
-      const masses = reviewBands.map(({ label }) => root?.choices.find(choice => choice.label === label)?.observedMass ?? 0);
+      const first: ProfileDecision | undefined = scores?.decisions.find((step: ProfileDecision) => step.offset === 0);
+      const masses = reviewBands.map(() => 0);
+      // A reported opening can support several phrases. Count it once if its band is unambiguous.
+      for (const [token, logp] of first?.candidates ?? []) {
+        if (!token || !Number.isFinite(logp)) continue;
+        const matches = reviewBands.map(band => band.phrases.some(phrase => phrase.startsWith(token)));
+        const index = matches.indexOf(true);
+        if (index >= 0 && matches.lastIndexOf(true) === index) masses[index] += Math.exp(logp);
+      }
       const total = masses.reduce((sum, mass) => sum + mass, 0);
       const distribution = total > 0 ? masses.map(mass => mass / total) : null;
       const signedScore = distribution ? distribution[0] - distribution[2] : null;
       const accepted = reply.finishReason === 'stop' && reviewField.includes(sampled) && signedScore !== null && signedScore > 0;
       record('Source selection review', accepted ? 'accept' : 'reject');
-      record('Source review distribution', JSON.stringify({ field: 'v1', sampled, labels: reviewBands.map(band => band.label),
+      record('Source review distribution', JSON.stringify({ field: 'completion-v2', sampled, firstDecision: first, labels: reviewBands.map(band => band.label),
         observedMass: masses, resolvedMass: total, distribution, signedScore, accepted }));
       if (!accepted) {
         failedSourceReviews++;
