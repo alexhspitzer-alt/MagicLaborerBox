@@ -403,7 +403,9 @@ export async function constrainedResearch(question: string, generate: Generate, 
   const tools = sourceGroups.flatMap(group => group.tools);
   const remaining = [...tools];
   const seen = new Set<string>();
-  for (let sourceAttempt = 0; sourceAttempt < 2; sourceAttempt++) {
+  let failedSourceReviews = 0;
+  let approvedSources = 0;
+  for (let sourceAttempt = 0; sourceAttempt < 6 && approvedSources < 2; sourceAttempt++) {
     const profiles = remaining.map(tool => sourceProfiles[tool.id]);
     const sourcePrompt = '[choice-prompt=explicit] Pick the evidence profile that can directly answer the question. Return the full profile exactly.';
     const sourceContext = [evidenceNeeded && `Evidence needed: ${clip(evidenceNeeded, 400)}`, profiles.join('\n')].filter(Boolean).join('\n');
@@ -447,14 +449,20 @@ export async function constrainedResearch(question: string, generate: Generate, 
     if (!tool) break;
     record('Source adapter', tool.id);
     remaining.splice(remaining.indexOf(tool), 1);
-    const sourceOutputs = selected.slice(selected.indexOf(': ') + 2);
-    const sourceReview = await ask(
-      'Source selection review',
-      'Fill in the blank with the word that completes the sentence accurately.',
-      `${tool.label} (which provides ${sourceOutputs}) contains information that is ____ to answering this question: "${subject}"`,
-      ['relevant', 'irrelevant'],
-    );
-    if (sourceReview !== 'relevant') continue;
+    if (failedSourceReviews === 5) {
+      record('Source selection review', 'auto.accept after five failed reviews');
+    } else {
+      const sourceOutputs = selected.slice(selected.indexOf(': ') + 2);
+      const reviewInstruction = 'Fill in the blank with the word or phrase that completes the sentence accurately.';
+      const reviewSentence = `${tool.label} (which provides ${sourceOutputs}) contains information that is ____ to answering this question: "${subject}"`;
+      const sourceReview = await ask('Source selection review', reviewInstruction, reviewSentence, ['relevant', 'irrelevant']);
+      await ask('Source selection review (not relevant)', reviewInstruction, reviewSentence, ['relevant', 'not relevant']);
+      if (sourceReview !== 'relevant') {
+        failedSourceReviews++;
+        continue;
+      }
+    }
+    approvedSources++;
 
     const queryPlan = await ask(
       'Query plan',
