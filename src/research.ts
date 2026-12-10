@@ -451,7 +451,7 @@ export async function constrainedResearch(question: string, generate: Generate, 
     const sourceReview = await ask(
       'Source selection review',
       'Fill in the blank with the word that completes the sentence accurately.',
-      `${tool.label} (which provides ${sourceOutputs}) contains information that is ____ to answering the question above.`,
+      `${tool.label} (which provides ${sourceOutputs}) contains information that is ____ to answering this question: "${subject}"`,
       ['relevant', 'irrelevant'],
     );
     if (sourceReview !== 'relevant') continue;
