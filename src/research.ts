@@ -373,7 +373,10 @@ export async function constrainedResearch(question: string, generate: Generate, 
       const branches = stage === 'Source selection' && scores
         ? profileBranches(reply.text, choices, scores.decisions, scores.temperature) : undefined;
       if (branches && scores) onBranches?.(branches, scores.temperature);
-      record('Choice scores', JSON.stringify({ stage, choices, sampled: value, scores, branches }));
+      const scoreDetails = stage === 'Source selection' || stage === 'Source selection within category'
+        ? { stage, sampled: value, branches, firstDecision: scores?.decisions[0] }
+        : { stage, choices, sampled: value, scores };
+      record('Choice scores', JSON.stringify(scoreDetails));
     }
     return valid ? value : '';
   }
@@ -455,9 +458,8 @@ export async function constrainedResearch(question: string, generate: Generate, 
       const sourceOutputs = selected.slice(selected.indexOf(': ') + 2);
       const reviewInstruction = 'Fill in the blank with the word or phrase that completes the sentence accurately.';
       const reviewSentence = `${tool.label} (which provides ${sourceOutputs}) contains information that is ____ to answering this question: "${subject}"`;
-      const sourceReview = await ask('Source selection review', reviewInstruction, reviewSentence, ['relevant', 'irrelevant']);
-      await ask('Source selection review (not relevant)', reviewInstruction, reviewSentence, ['relevant', 'not relevant']);
-      if (sourceReview !== 'relevant') {
+      const sourceReview = await ask('Source selection review', reviewInstruction, reviewSentence, ['not relevant', 'likely relevant']);
+      if (sourceReview !== 'likely relevant') {
         failedSourceReviews++;
         continue;
       }
