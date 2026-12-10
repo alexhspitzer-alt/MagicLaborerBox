@@ -41,49 +41,18 @@ const sourceProfiles: Record<string, string> = {
   inaturalist: 'raw data. biology. inaturalist: research-grade species observation records',
 };
 
-// Band membership is scoring metadata. Only the completions enter the grammar.
+// Distinct initial letters separate even the shortest tokenizer prefixes by band.
 const reviewBands = [
-  { label: 'relevant', phrases: [
-    "directly relevant", "highly relevant", "particularly pertinent",
-    "especially useful", "clearly germane", "plainly relevant",
-    "central", "crucial", "essential",
-    "vital", "integral", "fundamental",
-    "indispensable", "key", "valuable",
-    "important", "helpful", "useful",
-    "pertinent", "germane", "relevant",
-    "closely related", "strongly connected", "ideally suited",
-    "well suited", "immediately applicable", "uniquely valuable",
-    "expressly applicable", "demonstrably relevant", "substantially relevant",
-    "materially relevant", "decidedly useful", "exceptionally pertinent",
-  ] },
-  { label: 'ambivalent', phrases: [
-    "possibly relevant", "potentially useful", "partially relevant",
-    "somewhat related", "indirectly relevant", "conditionally relevant",
-    "occasionally useful", "sometimes relevant", "perhaps pertinent",
-    "arguably relevant", "moderately useful", "loosely related",
-    "broadly related", "generally related", "tentatively applicable",
-    "conceivably useful", "provisionally relevant", "intermittently relevant",
-    "unevenly applicable", "variably relevant", "selectively applicable",
-    "partly useful", "imperfectly suited", "approximately relevant",
-    "contextually relevant", "incidentally useful", "peripherally relevant",
-    "tangentially related", "remotely connected", "of uncertain relevance",
-    "open to interpretation as relevant", "hard to classify as relevant", "ambiguous in its relation",
-    "unclear in its connection",
-  ] },
-  { label: 'pessimistic', phrases: [
-    "irrelevant", "unrelated", "inapplicable",
-    "extraneous", "immaterial", "unimportant",
-    "unhelpful", "unsuited", "peripheral at best",
-    "tangential at best", "poorly suited", "barely relevant",
-    "scarcely related", "hardly pertinent", "minimally useful",
-    "largely irrelevant", "mostly unrelated", "entirely irrelevant",
-    "wholly unrelated", "completely irrelevant", "totally unrelated",
-    "utterly irrelevant", "profoundly irrelevant", "exceptionally ill suited",
-    "decisively irrelevant", "patently irrelevant", "manifestly unrelated",
-    "obviously irrelevant", "demonstrably unrelated", "virtually irrelevant",
-    "effectively unrelated", "essentially irrelevant", "unlikely to be relevant",
-  ] },
-];
+  { label: 'relevant', openings: ['directly', 'highly', 'especially'] },
+  { label: 'ambivalent', openings: ['somewhat', 'occasionally', 'conditionally', 'potentially'] },
+  { label: 'pessimistic', openings: ['barely', 'rarely', 'minimally'] },
+].map(band => ({
+  label: band.label,
+  phrases: band.openings.flatMap(opening => [
+    'relevant', 'useful', 'pertinent', 'applicable', 'helpful',
+    'germane', 'valuable', 'suited', 'important', 'material',
+  ].map(ending => `${opening} ${ending}`)),
+}));
 const reviewField = reviewBands.flatMap(band => band.phrases);
 
 type ProfileDecision = { offset?: number; candidates: [string, number][] };
@@ -503,7 +472,7 @@ export async function constrainedResearch(question: string, generate: Generate, 
       const sourceOutputs = selected.slice(selected.indexOf(': ') + 2);
       const instruction = '[choice-prompt=explicit] Fill the blank with the phrase that completes the sentence accurately. Return only the missing phrase.';
       const context = `${tool.label} (which provides ${sourceOutputs}) contains information that is ____ to answering this question: "${subject}"`;
-      const reply = await cached(['source-review-completion-v2', context, reviewField], () =>
+      const reply = await cached(['source-review-completion-v3', context, reviewField], () =>
         generate(instruction, context, 32, reviewField));
       const sampled = reply.text.trim();
       const scores = reply.scores ? JSON.parse(reply.scores) : null;
@@ -517,12 +486,15 @@ export async function constrainedResearch(question: string, generate: Generate, 
         if (index >= 0 && matches.lastIndexOf(true) === index) masses[index] += Math.exp(logp);
       }
       const total = masses.reduce((sum, mass) => sum + mass, 0);
-      const distribution = total > 0 ? masses.map(mass => mass / total) : null;
-      const signedScore = distribution ? distribution[0] - distribution[2] : null;
-      const accepted = reply.finishReason === 'stop' && reviewField.includes(sampled) && signedScore !== null && signedScore > 0;
-      record('Source selection review', accepted ? 'accept' : 'reject');
-      record('Source review distribution', JSON.stringify({ field: 'completion-v2', sampled, firstDecision: first, labels: reviewBands.map(band => band.label),
-        observedMass: masses, resolvedMass: total, distribution, signedScore, accepted }));
+      const unresolvedMass = Math.max(0, 1 - total);
+      const margin = masses[0] - masses[2];
+      const scoreBounds = [Math.max(-1, margin - unresolvedMass), Math.min(1, margin + unresolvedMass)];
+      const valid = reply.finishReason === 'stop' && reviewField.includes(sampled);
+      const verdict = !valid ? 'invalid' : scoreBounds[0] > 0 ? 'accept' : scoreBounds[1] < 0 ? 'reject' : 'inconclusive';
+      const accepted = verdict === 'accept' || verdict === 'inconclusive';
+      record('Source selection review', verdict);
+      record('Source review distribution', JSON.stringify({ field: 'completion-v3', sampled, firstDecision: first, labels: reviewBands.map(band => band.label),
+        observedMass: masses, resolvedMass: total, unresolvedMass, signedScore: margin, scoreBounds, verdict, proceedToRetrieval: accepted }));
       if (!accepted) {
         failedSourceReviews++;
         continue;
