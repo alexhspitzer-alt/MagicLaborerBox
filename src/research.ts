@@ -448,11 +448,10 @@ export async function constrainedResearch(question: string, generate: Generate, 
     record('Source adapter', tool.id);
     remaining.splice(remaining.indexOf(tool), 1);
     const sourceOutputs = selected.slice(selected.indexOf(': ') + 2);
-    const evidenceTarget = clip(evidenceNeeded, 400).replace(/\s+/g, ' ') || 'evidence that directly answers the question';
     const sourceReview = await ask(
       'Source selection review',
       'Fill in the blank with the word that completes the sentence accurately.',
-      `${tool.label} (which provides ${sourceOutputs}) contains information that is ____ to the following evidence need: "${evidenceTarget}".`,
+      `${tool.label} (which provides ${sourceOutputs}) contains information that is ____ to answering the question above.`,
       ['relevant', 'irrelevant'],
     );
     if (sourceReview !== 'relevant') continue;
