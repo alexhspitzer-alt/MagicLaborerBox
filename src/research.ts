@@ -451,11 +451,11 @@ export async function constrainedResearch(question: string, generate: Generate, 
     const evidenceTarget = clip(evidenceNeeded, 400).replace(/\s+/g, ' ') || 'evidence that directly answers the question';
     const sourceReview = await ask(
       'Source selection review',
-      'Judge whether the source’s listed outputs can provide the specific evidence needed to answer the original question.',
-      `Could ${tool.label}, which provides ${sourceOutputs}, be used to find the following evidence? ${evidenceTarget}`,
-      ['yes.accept', 'no.reject'],
+      'Fill in the blank with the word that completes the sentence accurately.',
+      `${tool.label} (which provides ${sourceOutputs}) contains information that is ____ to the following evidence need: "${evidenceTarget}".`,
+      ['relevant', 'irrelevant'],
     );
-    if (sourceReview !== 'yes.accept') continue;
+    if (sourceReview !== 'relevant') continue;
 
     const queryPlan = await ask(
       'Query plan',
