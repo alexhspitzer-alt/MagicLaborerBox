@@ -447,7 +447,15 @@ export async function constrainedResearch(question: string, generate: Generate, 
     if (!tool) break;
     record('Source adapter', tool.id);
     remaining.splice(remaining.indexOf(tool), 1);
-    if (await review('Source selection', 'Can this source type directly provide the fact requested?', selected) !== 'accept') continue;
+    const sourceOutputs = selected.slice(selected.indexOf(': ') + 2);
+    const evidenceTarget = clip(evidenceNeeded, 400).replace(/\s+/g, ' ') || 'evidence that directly answers the question';
+    const sourceReview = await ask(
+      'Source selection review',
+      'Judge whether the source’s listed outputs can provide the specific evidence needed to answer the original question.',
+      `Could ${tool.label}, which provides ${sourceOutputs}, be used to find the following evidence? ${evidenceTarget}`,
+      ['yes.accept', 'no.reject'],
+    );
+    if (sourceReview !== 'yes.accept') continue;
 
     const queryPlan = await ask(
       'Query plan',
