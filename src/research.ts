@@ -41,6 +41,19 @@ const sourceProfiles: Record<string, string> = {
   inaturalist: 'raw data. biology. inaturalist: research-grade species observation records',
 };
 
+// Each first word identifies one score band, even when the rest of a path is unvisited.
+const reviewAspects = ['the requested fact', 'the specific question', 'the required detail',
+  'the subject', 'the scope', 'the requested evidence', 'the topic',
+  'the information needed', 'the kind of record needed', 'the question as posed', 'the evidence sought'];
+const reviewBands = [
+  { label: 'yes', templates: ['directly addresses', 'is a strong fit for', 'is well suited to'] },
+  { label: 'maybe', templates: ['might address', 'could partly cover', 'has an uncertain fit with'] },
+  { label: 'no', templates: ['is a poor fit for', 'is very unlikely to cover', 'falls well outside the scope of'] },
+];
+const reviewField = reviewBands.flatMap(({ label, templates }) =>
+  templates.flatMap(template => reviewAspects.map(aspect => `${label}. this source ${template} ${aspect}.`)));
+reviewField.push('maybe. the available description leaves the fit unclear.');
+
 type ProfileDecision = { offset?: number; candidates: [string, number][] };
 
 // Compare sibling fields at one observed token position. A token compatible
@@ -456,10 +469,23 @@ export async function constrainedResearch(question: string, generate: Generate, 
       record('Source selection review', 'auto.accept after five failed reviews');
     } else {
       const sourceOutputs = selected.slice(selected.indexOf(': ') + 2);
-      const reviewInstruction = 'Fill in the blank with the word or phrase that completes the sentence accurately.';
-      const reviewSentence = `${tool.label} (which provides ${sourceOutputs}) contains information that is ____ to answering this question: "${subject}"`;
-      const sourceReview = await ask('Source selection review', reviewInstruction, reviewSentence, ['not relevant', 'likely relevant']);
-      if (sourceReview !== 'likely relevant') {
+      const instruction = '[choice-prompt=explicit] Could this source supply the evidence to answer the question? Judge the retrieval capability described. Begin with yes, maybe, or no and complete the assessment.';
+      const context = `Source: ${tool.label}\nProvides: ${sourceOutputs}`;
+      const reply = await cached(['source-review-field-v1', subject, context, reviewField], () =>
+        generate(instruction, `Question: ${subject}\n${context}`, 32, reviewField));
+      const sampled = reply.text.trim();
+      const scores = reply.scores ? JSON.parse(reply.scores) : null;
+      const branches = profileBranches(sampled, reviewField, scores?.decisions ?? [], scores?.temperature ?? 0);
+      const root = branches.find(branch => branch.prefix === '' && branch.level === 0);
+      const masses = reviewBands.map(({ label }) => root?.choices.find(choice => choice.label === label)?.observedMass ?? 0);
+      const total = masses.reduce((sum, mass) => sum + mass, 0);
+      const distribution = total > 0 ? masses.map(mass => mass / total) : null;
+      const signedScore = distribution ? distribution[0] - distribution[2] : null;
+      const accepted = reply.finishReason === 'stop' && reviewField.includes(sampled) && signedScore !== null && signedScore > 0;
+      record('Source selection review', accepted ? 'accept' : 'reject');
+      record('Source review distribution', JSON.stringify({ field: 'v1', sampled, labels: reviewBands.map(band => band.label),
+        observedMass: masses, resolvedMass: total, distribution, signedScore, accepted }));
+      if (!accepted) {
         failedSourceReviews++;
         continue;
       }
