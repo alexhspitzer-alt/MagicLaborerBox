@@ -413,17 +413,31 @@ export async function constrainedResearch(question: string, generate: Generate, 
     });
     let selected = sampled;
     if (sampled && categoryMasses.filter(choice => choice.observedMass).length > 1) {
-      const weights = categoryMasses.map(({ label, observedMass }) => ({
-        label,
-        weight: (observedMass ?? 0) * (label === 'reference' ? 2 : label === 'raw data' ? 0.5 : 1),
-      }));
-      const total = weights.reduce((sum, choice) => sum + choice.weight, 0);
-      const category = await cached(['source-category-odds-v1', sourceContext, sampled, weights], async () => {
-        let draw = Math.random() * total;
-        return weights.find(choice => (draw -= choice.weight) < 0)?.label ?? sampled.split('. ', 1)[0];
+      const sampledCategory = sampled.split('. ', 1)[0];
+      const totalMass = categoryMasses.reduce((sum, choice) => sum + (choice.observedMass ?? 0), 0);
+      const weights = categoryMasses.map(({ label, observedMass }) => {
+        const mass = observedMass ?? 0;
+        const multiplier = label === 'reference' ? 5 : label === 'raw data' ? 0.5 : 1;
+        return { label, original: mass / totalMass, weight: mass * multiplier };
       });
-      record('Source category odds', JSON.stringify({ sampled: sampled.split('. ', 1)[0], selected: category,
-        probabilities: weights.map(({ label, weight }) => [label, weight / total]) }));
+      const totalWeight = weights.reduce((sum, choice) => sum + choice.weight, 0);
+      const probabilities = weights.map(({ label, original, weight }) => ({
+        label, original, adjusted: weight / totalWeight,
+      }));
+      const category = await cached(['source-category-odds-v2', sourceContext, sampled, probabilities], async () => {
+        const current = probabilities.find(choice => choice.label === sampledCategory);
+        // Keep the original draw unless its category loses probability.
+        if (!current || current.original === 0 || Math.random() * current.original <= current.adjusted) {
+          return sampledCategory;
+        }
+        const gains = probabilities.map(({ label, original, adjusted }) => ({
+          label, mass: Math.max(0, adjusted - original),
+        }));
+        let draw = Math.random() * gains.reduce((sum, choice) => sum + choice.mass, 0);
+        return gains.find(choice => (draw -= choice.mass) < 0)?.label ?? sampledCategory;
+      });
+      record('Source category odds', JSON.stringify({ sampled: sampledCategory, selected: category,
+        probabilities: probabilities.map(({ label, adjusted }) => [label, adjusted]) }));
       if (!sampled.startsWith(category + '. ')) {
         const eligible = profiles.filter(profile => profile.startsWith(category + '. '));
         selected = await ask('Source selection within category', sourcePrompt, sourceContext, eligible) || sampled;
