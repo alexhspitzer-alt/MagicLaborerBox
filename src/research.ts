@@ -1,3 +1,4 @@
+import { sourceKeywords } from './source-keywords';
 import { InvalidQuery, searchSources, sourceGroups, type Source } from './research-sources';
 
 const LOOKUP_LIMIT = 3;
@@ -40,20 +41,6 @@ const sourceProfiles: Record<string, string> = {
   gbif: 'raw data. biology. gbif: species occurrence records',
   inaturalist: 'raw data. biology. inaturalist: research-grade species observation records',
 };
-
-// Distinct initial letters separate even the shortest tokenizer prefixes by band.
-const reviewBands = [
-  { label: 'relevant', openings: ['directly', 'highly', 'especially'] },
-  { label: 'ambivalent', openings: ['somewhat', 'occasionally', 'conditionally', 'potentially'] },
-  { label: 'pessimistic', openings: ['barely', 'rarely', 'minimally'] },
-].map(band => ({
-  label: band.label,
-  phrases: band.openings.flatMap(opening => [
-    'relevant', 'useful', 'pertinent', 'applicable', 'helpful',
-    'germane', 'valuable', 'suited', 'important', 'material',
-  ].map(ending => `${opening} ${ending}`)),
-}));
-const reviewField = reviewBands.flatMap(band => band.phrases);
 
 type ProfileDecision = { offset?: number; candidates: [string, number][] };
 
@@ -422,8 +409,20 @@ export async function constrainedResearch(question: string, generate: Generate, 
   const seen = new Set<string>();
   let failedSourceReviews = 0;
   let approvedSources = 0;
-  for (let sourceAttempt = 0; sourceAttempt < 6 && approvedSources < 2; sourceAttempt++) {
-    const profiles = remaining.map(tool => sourceProfiles[tool.id]);
+  const suggestionReply = await cached(['free-source-v1', subject], () =>
+    generate('What source would answer this question?', subject, 96));
+  const suggestion = ['stop', 'length'].includes(suggestionReply.finishReason ?? '')
+    ? suggestionReply.text.trim().slice(0, 300) : '';
+  record('Free source suggestion', suggestion);
+  const normalize = (value: string) => value.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  const answerWords = ' ' + normalize(suggestion) + ' ';
+  const keywordScores = tools.map(tool => ({
+    id: tool.id,
+    matches: sourceKeywords[tool.id].filter(term => answerWords.includes(' ' + normalize(term) + ' ')),
+  })).filter(score => score.matches.length);
+  record('Source keyword matches', JSON.stringify(keywordScores));
+
+  async function constrainedPick(profiles: string[]) {
     const sourcePrompt = '[choice-prompt=explicit] Pick the evidence profile that can directly answer the question. Return the full profile exactly.';
     const sourceContext = [evidenceNeeded && `Evidence needed: ${clip(evidenceNeeded, 400)}`, profiles.join('\n')].filter(Boolean).join('\n');
     let categoryMasses: ReturnType<typeof profileBranches>[number]['choices'] = [];
@@ -462,6 +461,16 @@ export async function constrainedResearch(question: string, generate: Generate, 
         selected = await ask('Source selection within category', sourcePrompt, sourceContext, eligible) || sampled;
       }
     }
+    return selected;
+  }
+  for (let sourceAttempt = 0; sourceAttempt < 6 && approvedSources < 2; sourceAttempt++) {
+    const eligible = keywordScores.filter(score => remaining.some(tool => tool.id === score.id));
+    const highest = Math.max(0, ...eligible.map(score => score.matches.length));
+    const leaders = eligible.filter(score => score.matches.length === highest);
+    const candidates = leaders.length ? leaders : remaining;
+    const selected = leaders.length === 1 ? sourceProfiles[leaders[0].id]
+      : await constrainedPick(candidates.map(candidate => sourceProfiles[candidate.id]));
+    record('Source selection method', leaders.length === 1 ? 'keyword match' : leaders.length ? 'constrained (tie)' : 'constrained (no match)');
     const tool = remaining.find(candidate => sourceProfiles[candidate.id] === selected);
     if (!tool) break;
     record('Source adapter', tool.id);
@@ -470,32 +479,10 @@ export async function constrainedResearch(question: string, generate: Generate, 
       record('Source selection review', 'auto.accept after five failed reviews');
     } else {
       const sourceOutputs = selected.slice(selected.indexOf(': ') + 2);
-      const instruction = '[choice-prompt=explicit] Fill the blank with the phrase that completes the sentence accurately. Return only the missing phrase.';
-      const context = `${tool.label} (which provides ${sourceOutputs}) contains information that is ____ to answering this question: "${subject}"`;
-      const reply = await cached(['source-review-completion-v3', context, reviewField], () =>
-        generate(instruction, context, 32, reviewField));
-      const sampled = reply.text.trim();
-      const scores = reply.scores ? JSON.parse(reply.scores) : null;
-      const first: ProfileDecision | undefined = scores?.decisions.find((step: ProfileDecision) => step.offset === 0);
-      const masses = reviewBands.map(() => 0);
-      // A reported opening can support several phrases. Count it once if its band is unambiguous.
-      for (const [token, logp] of first?.candidates ?? []) {
-        if (!token || !Number.isFinite(logp)) continue;
-        const matches = reviewBands.map(band => band.phrases.some(phrase => phrase.startsWith(token)));
-        const index = matches.indexOf(true);
-        if (index >= 0 && matches.lastIndexOf(true) === index) masses[index] += Math.exp(logp);
-      }
-      const total = masses.reduce((sum, mass) => sum + mass, 0);
-      const unresolvedMass = Math.max(0, 1 - total);
-      const margin = masses[0] - masses[2];
-      const scoreBounds = [Math.max(-1, margin - unresolvedMass), Math.min(1, margin + unresolvedMass)];
-      const valid = reply.finishReason === 'stop' && reviewField.includes(sampled);
-      const verdict = !valid ? 'invalid' : scoreBounds[0] > 0 ? 'accept' : scoreBounds[1] < 0 ? 'reject' : 'inconclusive';
-      const accepted = verdict === 'accept' || verdict === 'inconclusive';
-      record('Source selection review', verdict);
-      record('Source review distribution', JSON.stringify({ field: 'completion-v3', sampled, firstDecision: first, labels: reviewBands.map(band => band.label),
-        observedMass: masses, resolvedMass: total, unresolvedMass, signedScore: margin, scoreBounds, verdict, proceedToRetrieval: accepted }));
-      if (!accepted) {
+      const reviewInstruction = 'Fill in the blank with the word or phrase that completes the sentence accurately.';
+      const reviewSentence = `${tool.label} (which provides ${sourceOutputs}) contains information that is ____ to answering this question: "${subject}"`;
+      const sourceReview = await ask('Source selection review', reviewInstruction, reviewSentence, ['not relevant', 'likely relevant']);
+      if (sourceReview !== 'likely relevant') {
         failedSourceReviews++;
         continue;
       }
