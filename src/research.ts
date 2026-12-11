@@ -475,7 +475,9 @@ export async function constrainedResearch(question: string, generate: Generate, 
     if (!tool) break;
     record('Source adapter', tool.id);
     remaining.splice(remaining.indexOf(tool), 1);
-    if (failedSourceReviews === 5) {
+    if (leaders.length === 1) {
+      record('Source selection review', 'skipped for keyword match');
+    } else if (failedSourceReviews === 5) {
       record('Source selection review', 'auto.accept after five failed reviews');
     } else {
       const sourceOutputs = selected.slice(selected.indexOf(': ') + 2);
