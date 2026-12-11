@@ -472,15 +472,17 @@ export async function constrainedResearch(question: string, generate: Generate, 
     const eligible = keywordScores.filter(score => remaining.some(tool => tool.id === score.id));
     const highest = Math.max(0, ...eligible.map(score => score.matches.length));
     const leaders = eligible.filter(score => score.matches.length === highest);
-    const keywordWinner = !useFullList && leaders.length === 1;
+    const keywordWinner = !useFullList && remaining
+      .filter(tool => leaders.some(leader => leader.id === tool.id))
+      .sort((first, second) => first.label.length - second.label.length)[0];
     const tierOne = !keywordWinner && !triedTierOne
       ? remaining.filter(tool => TIER_ONE_SOURCE_IDS.has(tool.id)) : [];
     const useTierOne = tierOne.length > 0;
     if (useTierOne) triedTierOne = true;
     const candidates = useTierOne ? tierOne : remaining;
-    const selected = keywordWinner ? sourceProfiles[leaders[0].id]
+    const selected = keywordWinner ? sourceProfiles[keywordWinner.id]
       : await constrainedPick(candidates.map(candidate => sourceProfiles[candidate.id]));
-    record('Source selection method', keywordWinner ? 'keyword match' : useTierOne ? 'constrained (tier 1)' : 'constrained (full list)');
+    record('Source selection method', keywordWinner ? (leaders.length > 1 ? 'keyword match (shortest name wins tie)' : 'keyword match') : useTierOne ? 'constrained (tier 1)' : 'constrained (full list)');
     const tool = remaining.find(candidate => sourceProfiles[candidate.id] === selected);
     if (!tool) {
       if (useTierOne) {
