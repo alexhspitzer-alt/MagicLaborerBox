@@ -1,6 +1,9 @@
 import { sourceKeywords } from './source-keywords';
 import { InvalidQuery, searchSources, sourceGroups, type Source } from './research-sources';
 
+const TIER_ONE_SOURCE_IDS = new Set([
+  'wikisource', 'openlibrary', 'archive', 'crossref', 'datacite', 'dblp', 'pubmed', 'europepmc',
+]);
 const LOOKUP_LIMIT = 3;
 const QUERY_ATTEMPTS = 2;
 const recordTypes = [
@@ -463,19 +466,32 @@ export async function constrainedResearch(question: string, generate: Generate, 
     }
     return selected;
   }
+  let triedTierOne = false;
+  let useFullList = false;
   for (let sourceAttempt = 0; sourceAttempt < 6 && approvedSources < 2; sourceAttempt++) {
     const eligible = keywordScores.filter(score => remaining.some(tool => tool.id === score.id));
     const highest = Math.max(0, ...eligible.map(score => score.matches.length));
     const leaders = eligible.filter(score => score.matches.length === highest);
-    const candidates = leaders.length ? leaders : remaining;
-    const selected = leaders.length === 1 ? sourceProfiles[leaders[0].id]
+    const keywordWinner = !useFullList && leaders.length === 1;
+    const tierOne = !keywordWinner && !triedTierOne
+      ? remaining.filter(tool => TIER_ONE_SOURCE_IDS.has(tool.id)) : [];
+    const useTierOne = tierOne.length > 0;
+    triedTierOne ||= useTierOne;
+    const candidates = useTierOne ? tierOne : remaining;
+    const selected = keywordWinner ? sourceProfiles[leaders[0].id]
       : await constrainedPick(candidates.map(candidate => sourceProfiles[candidate.id]));
-    record('Source selection method', leaders.length === 1 ? 'keyword match' : leaders.length ? 'constrained (tie)' : 'constrained (no match)');
+    record('Source selection method', keywordWinner ? 'keyword match' : useTierOne ? 'constrained (tier 1)' : 'constrained (full list)');
     const tool = remaining.find(candidate => sourceProfiles[candidate.id] === selected);
-    if (!tool) break;
+    if (!tool) {
+      if (useTierOne) {
+        useFullList = true;
+        continue;
+      }
+      break;
+    }
     record('Source adapter', tool.id);
     remaining.splice(remaining.indexOf(tool), 1);
-    if (leaders.length === 1) {
+    if (keywordWinner) {
       record('Source selection review', 'skipped for keyword match');
     } else if (failedSourceReviews === 5) {
       record('Source selection review', 'auto.accept after five failed reviews');
@@ -486,6 +502,7 @@ export async function constrainedResearch(question: string, generate: Generate, 
       const sourceReview = await ask('Source selection review', reviewInstruction, reviewSentence, ['not relevant', 'likely relevant']);
       if (sourceReview !== 'likely relevant') {
         failedSourceReviews++;
+        if (useTierOne) useFullList = true;
         continue;
       }
     }
