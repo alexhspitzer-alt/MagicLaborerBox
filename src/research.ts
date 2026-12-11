@@ -466,8 +466,8 @@ export async function constrainedResearch(question: string, generate: Generate, 
     }
     return selected;
   }
-  let triedTierOne = false;
-  let useFullList = false;
+  let triedTierOne: boolean = false;
+  let useFullList: boolean = false;
   for (let sourceAttempt = 0; sourceAttempt < 6 && approvedSources < 2; sourceAttempt++) {
     const eligible = keywordScores.filter(score => remaining.some(tool => tool.id === score.id));
     const highest = Math.max(0, ...eligible.map(score => score.matches.length));
@@ -476,7 +476,7 @@ export async function constrainedResearch(question: string, generate: Generate, 
     const tierOne = !keywordWinner && !triedTierOne
       ? remaining.filter(tool => TIER_ONE_SOURCE_IDS.has(tool.id)) : [];
     const useTierOne = tierOne.length > 0;
-    triedTierOne ||= useTierOne;
+    if (useTierOne) triedTierOne = true;
     const candidates = useTierOne ? tierOne : remaining;
     const selected = keywordWinner ? sourceProfiles[leaders[0].id]
       : await constrainedPick(candidates.map(candidate => sourceProfiles[candidate.id]));
