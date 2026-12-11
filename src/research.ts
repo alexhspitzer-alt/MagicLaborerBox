@@ -390,14 +390,6 @@ export async function constrainedResearch(question: string, generate: Generate, 
     log({ label: 'Result', text: [answer, 'Research log', ...trace].join('\n') });
     return status;
   }
-  const scope = await ask('Question', 'Can this be answered by looking up public evidence?', '', ['lookup', 'clarify', 'unsupported']);
-  const questionReview = scope === 'lookup'
-    ? await review('Question', 'Is this a specific research question with a clear subject and requested fact?', `Plan: ${scope}`)
-    : null;
-  if (scope !== 'lookup' || questionReview !== 'accept') {
-    record('Question action', 'try_anyway');
-  }
-
   const evidenceNeeded = await ask(
     'Evidence needed',
     'In one short sentence, describe the kind of record or passage that would answer the research question and what it would need to contain. Describe the evidence before choosing a source.',
