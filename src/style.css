@@ -67,3 +67,6 @@ select:focus-visible{outline:2px solid #dfb36e;outline-offset:3px}select:disable
 
 #phone-form .queue-actions { margin-top: 12px; flex-wrap: wrap; }
 #phone-form button { min-height: 48px; }
+.phone-transcript { max-height:55vh; overflow:auto; background:#111716; border-radius:8px; margin:1rem 0; padding:0 1rem; user-select:text; }
+.phone-transcript p { display:grid; grid-template-columns:5ch minmax(0,1fr); gap:1rem; overflow-wrap:anywhere; font:16px/1.55 system-ui,sans-serif; }
+.phone-transcript span { font:13px/2 monospace; color:#a9e2c5; }

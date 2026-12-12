@@ -82,7 +82,7 @@ final class Bridge implements AutoCloseable {
         String head="HTTP/1.1 "+status+"\r\nConnection: close\r\nCache-Control: no-store\r\n"+
             "Access-Control-Allow-Origin: "+ORIGIN+"\r\nAccess-Control-Allow-Methods: GET\r\n"+
             "Access-Control-Allow-Headers: Authorization\r\nAccess-Control-Allow-Private-Network: true\r\n"+
-            "Content-Type: application/json\r\nContent-Length: "+body.length()+"\r\n\r\n";
-        s.getOutputStream().write((head+body).getBytes(StandardCharsets.US_ASCII));
+            "Content-Type: application/json\r\nContent-Length: "+body.getBytes(StandardCharsets.UTF_8).length+"\r\n\r\n";
+        s.getOutputStream().write((head+body).getBytes(StandardCharsets.UTF_8));
     }
 }

@@ -1,26 +1,21 @@
-# Magic Capture • Android pilot
+# Magic Capture 0.2 • Android
 
-This companion app tests the path from a Bluetooth microphone to local speech recognition, numeric observations and the **Phone sessions** panel in [Magic Laborer Box](https://alexhspitzer-alt.github.io/MagicLaborerBox/#phone-sessions). It targets ARM64 phones running Android 13 or newer. It adapts the [Sherpa Android streaming example](https://github.com/k2-fsa/sherpa-onnx/tree/v1.12.20/android/SherpaOnnx) using the released library and a bundled English model.
+An ARM64 Android 13+ Bluetooth speech capture app with a one-time handoff to [Magic Laborer Box](https://alexhspitzer-alt.github.io/MagicLaborerBox/#phone-sessions). Uses the [Sherpa streaming sample](https://github.com/k2-fsa/sherpa-onnx/tree/v1.12.20/android/SherpaOnnx) and an offline English model.
 
-## First session
+## Capture and transfer
 
-1. Install the test APK on your phone. Connect one headset with call audio enabled and end any active call. Start alone or obtain consent from everyone in range.
-2. Open Magic Capture, check consent and tap **Start session**. Allow the microphone, nearby devices and notifications, then tap **Start session** again. Nothing starts at boot.
-3. Wait for **Listening · Bluetooth verified**. Say “I need to remember to pick up the milk tomorrow morning.” Pause for three seconds. Check that the phrase count increases.
-4. Lock the phone for two minutes. During that time, say “What if we could walk there?” and “I will call tomorrow” with several seconds of quiet between them. Stop from the notification. Reopen the app. Check duration and phrase count against the baseline. A missed cue can be a speech or pattern error.
-5. Start a fresh session and disconnect the earbuds. Verify the app stops. Speak after disconnection and check that the count stays fixed. A start with no connected headset should also fail. Do not rely on the app in shared spaces until routing is tested.
-6. Tap **Get one-time code**, remember the eight digits, then **Open Laborer Box**. On this phone, allow the browser's local network prompt if shown and enter the code in **Phone sessions**. Compare the numbers. If the panel is missing, reload the website to update its offline copy. A blocked browser connection does not affect local sessions.
+1. Connect a headset with call audio enabled. Start alone or obtain consent from everyone in range, including consent to retain and transfer text. Check consent and **Keep transcript**. Leaving the second box empty records diagnostics only. Grant permissions and tap Start session again if prompted.
+2. Wait for the saving indicator, speak, then stop from the app or notification. The 30-minute cap remains. A normal stop attempts to finish the last phrase. Bluetooth loss can drop unfinished speech.
+3. Tap **Choose transcript** after stopping. Pick a session by first phrase time. Tap **Open Laborer Box** and enter the eight digits on the same phone within two minutes. Allow local network access if prompted. Reload the web app if it still says Read counts.
+4. Tap **Receive session**. Review raw recognition with approximate end offsets. Download a plain text copy if desired before closing the panel or page. A download has its own lifetime and may be accessible to other apps. The diagnostics code sends counts only.
 
-For a battery trial, run for 30 minutes with the screen off and phone unplugged. Record the battery percentage point change. Compare to an idle control with the same headset and similar conditions. The change covers all phone activity. A negative change means the battery level fell.
+## Privacy and limits
 
-## Limits and privacy
-
-- AudioRecord feeds 100 ms frames into sherpa-onnx. The app checks the Bluetooth route, discards warm-up samples, and stops on a detected route change. Android controls physical routing. Route detection can lag. An active microphone foreground service, ongoing notification and time-limited wake lock support screen-off capture. Calls, other apps and Android can interrupt it.
-- Transient recognition segments end at pauses or 20 seconds. Stopping discards unfinished speech. The app does not log, display or write audio or transcripts. It clears its input array, resets the recognizer and releases native objects. Managed strings and native buffers can remain in RAM until reclaimed. This is no guarantee against a compromised device, external recording or memory inspection.
-- SQLite holds up to 30 sessions in private app storage with backup rules disabled for these records. The only fields are a local row number, start time rounded down to 15 minutes, elapsed seconds, nonempty recognition segments, three cue counts and battery drop. Clear history deletes rows without guaranteeing forensic erasure. Times and counts can reveal activity.
-- Cue patterns cover commitments, reminders and ideas. They can overlap, mishear words or count someone else. No speaker identification, task text, scheduling, cloud sync or automatic AI inference. Test this capture stage before adding inference.
-- The Internet permission supports a temporary HTTP socket on 127.0.0.1:38641 only. No outbound data connection is implemented by the Android app. GET /v1/sessions requires the expected Host, the GitHub Pages origin and an eight-digit bearer code. The origin is shared by other sites on that Pages host. Codes expire after one read, five failed attempts, cancellation or about two minutes. Local apps can spoof HTTP headers, so keep the code private. The website displays counts in memory. Closing the panel clears the view. No listener exists by default.
-- Pilot builds are test-signed. A different signing key requires uninstalling first, which removes local counts. Keep build/signing.p12 private if maintaining your own builds.
+- No audio files. Android controls physical routing and can briefly change routes before detection. Test headset disconnection and screen-off operation on the intended device. A foreground service, notification and bounded wake lock support screen-off operation.
+- Encrypted phrase bodies use Android Keystore AES-GCM. Session times, counts and battery changes remain local metadata. Up to 30 sessions. Text expires 24 hours after each phrase and expired rows are purged on subsequent access. Use Delete transcript to remove one session's text without losing diagnostics. Clear history removes both. Deletion does not guarantee forensic erasure.
+- A temporary HTTP socket binds only to 127.0.0.1:38641. GET /v1/sessions checks Host, Pages origin and one-time bearer code. Other sites on that Pages host share its origin. Native clients can spoof headers. Keep the code private. Access ends on success, cancellation, five wrong codes or timeout. Words are visible in the receiving browser. No model runs, sync, Sheets writes or calendar actions are triggered. Downloaded files and browser copies are independent of Android deletion.
+- Session timestamps in statistics are rounded down to 15 minutes. Historical v0.1 cue counts persist. New sessions skip cue classification. Battery change is measured across the phone in percentage points. The hourly estimate appears after ten minutes. Compare unplugged runs under similar conditions.
+- Test builds signed with the same key can update in place. Keep build/signing.p12 private. Different signing keys require uninstalling and losing local history.
 
 ## Build and test
 

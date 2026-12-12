@@ -18,12 +18,19 @@ public class SpeechTest {
                     assert in.getFormat().getSampleRate()==16000;
                     byte[] b = in.readAllBytes();
                     float[] f = new float[1600];
-                    for (int i=0;i<b.length+96000;i+=3200) {
+                    for (int i=0;i<b.length+(k==args.length-1?0:96000);i+=3200) {
                         Arrays.fill(f,0);
                         for (int j=0;j<1600 && i+2*j+1<b.length;j++)
                             f[j] = ((b[i+2*j]&255) + (b[i+2*j+1]<<8)) / 32768f;
-                        detected |= ear.push(f);
+                        String heard=ear.push(f);
+                        if(!heard.isEmpty()) assert !heard.trim().isEmpty();
+                        detected |= Signals.classify(heard);
                     }
+                }
+                if(k==args.length-1) {
+                    String tail=ear.finish();
+                    assert !tail.isEmpty();
+                    detected |= Signals.classify(tail);
                 }
                 System.out.println("Fixture "+k+" • detected flags "+detected);
                 assert (detected & Signals.PHRASE)!=0;

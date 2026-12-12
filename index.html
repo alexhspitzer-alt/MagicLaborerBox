@@ -105,11 +105,11 @@
     <details class="panel queue task-builder" id="phone-sessions">
       <summary>Phone sessions</summary>
       <div class="builder-body">
-        <p>In Magic Capture on this phone, tap Get one-time code. The code works once for two minutes.</p>
+        <p>On this phone, tap Choose transcript in Magic Capture or request diagnostics only. Enter the code within two minutes.</p>
         <form id="phone-form" autocomplete="off">
           <label for="phone-pin">8-digit code</label>
           <input id="phone-pin" type="text" inputmode="numeric" maxlength="8" pattern="[0-9]{8}" required autocomplete="off" spellcheck="false">
-          <div class="queue-actions"><button id="phone-read" type="submit">Read counts</button><button class="secondary" id="phone-clear" type="button">Clear view</button></div>
+          <div class="queue-actions"><button id="phone-read" type="submit">Receive session</button><button class="secondary" id="phone-clear" type="button">Clear view</button></div>
         </form>
         <p id="phone-status" role="status" class="hint">Read-only · Nothing goes to Sheets or chat.</p>
         <div id="phone-rows"></div>

@@ -19,7 +19,9 @@ public final class Home extends Activity {
     private LinearLayout body;
     private TextView state, clock, history, pairing;
     private Button start, share, open, erase;
-    private CheckBox consent;
+    private CheckBox consent, saveText;
+    private Button sendText, removeText;
+    private TextView available;
     private Ledger ledger;
     private boolean busy;
     private int dp(int n){ return Math.round(getResources().getDisplayMetrics().density*n); }
@@ -56,7 +58,7 @@ public final class Home extends Activity {
         });
         setContentView(sc);
         String mint="#A3E6C7",soft="#B5C9C1",white="#F2FBF5";
-        label("MAGIC LABORER BOX    /    01",12,mint,12).setLetterSpacing(.13f);
+        label("MAGIC LABORER BOX    /    02",12,mint,12).setLetterSpacing(.13f);
         label("Magic Capture",34,white,7).setTypeface(Typeface.DEFAULT_BOLD);
         label("English  ·  Bluetooth mic  ·  30 min max",15,soft,0);
         state=label("",18,mint,24);
@@ -65,23 +67,30 @@ public final class Home extends Activity {
         consent.setText("I’m alone or everyone has agreed to this session.");
         consent.setTextSize(16); consent.setMinHeight(dp(64));
         body.addView(consent);
+        saveText=new CheckBox(this);
+        saveText.setText("Keep transcript for 24 hours on this phone");
+        saveText.setTextSize(16); saveText.setMinHeight(dp(54));
+        body.addView(saveText);
         start=button("Start session",this::toggle,true);
-        label("Audio and words stay in memory. Only counts, approximate start time, duration and battery change are saved. Pause for three seconds before stopping.",14,soft,10);
-        label("Session history",22,white,25);
-        label("Last 30 sessions · Cues can overlap and include anyone speaking nearby.",14,soft,2);
-        history=label("",15,white,6);
-        label("Read in Laborer Box",22,white,24);
-        label("Share these counts once with the website on this phone. Enter the code in Phone sessions within two minutes.",14,soft,3);
+        label("Unchecked saves diagnostics only. Audio is never saved. Text may include other voices. Pause briefly before stopping.",14,soft,10);
+        label("Send to Laborer Box",22,white,20);
+        available=label("",15,mint,4);
+        sendText=button("Choose transcript",()->choose(false),true);
+        removeText=button("Delete transcript",()->choose(true),false);
+        label("Choose one session, then enter its code on this phone in Phone sessions. The browser gets the words and battery data once. No automatic processing.",14,soft,10);
+        share=button("Get diagnostics code",this::pair,false);
         pairing=label("",21,mint,3); pairing.setTypeface(Typeface.MONOSPACE);
-        share=button("Get one-time code",this::pair,false);
         open=button("Open Laborer Box",()->{
             try { startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(Bridge.ORIGIN+"/MagicLaborerBox/#phone-sessions"))); }
             catch(ActivityNotFoundException e) { toast("Open Magic Laborer Box in a browser on this phone."); }
         },false);
-        erase=button("Clear history",()->new AlertDialog.Builder(this).setTitle("Clear all saved counts?")
+        label("Session history",22,white,25);
+        label("Last 30 sessions · Battery change covers the whole phone.",14,soft,2);
+        history=label("",15,white,6);
+        erase=button("Clear history",()->new AlertDialog.Builder(this).setTitle("Clear all transcripts and diagnostics?")
             .setMessage("This removes the session rows from this phone.").setNegativeButton("Cancel",null)
             .setPositiveButton("Clear",(d,i)->{if(!Session.running && Bridge.current==null){ledger.erase();refresh();}}).show(),false);
-        label("On-device recognition by sherpa-onnx · Zipformer 20M\nLicenses included in the app assets · v0.1",12,soft,18);
+        label("On-device recognition by sherpa-onnx · Zipformer 20M\nLicenses included in the app assets · v0.2",12,soft,18);
         refresh();
     }
     private void toggle() {
@@ -94,12 +103,37 @@ public final class Home extends Activity {
         }
         if(!Session.visible(this)) { toast("Enable session notifications in Settings."); return; }
         consent.setChecked(false);
-        startForegroundService(new Intent(this,Session.class));
+        startForegroundService(new Intent(this,Session.class).putExtra("text",saveText.isChecked()));
+        saveText.setChecked(false);
         start.setEnabled(false);
     }
     public void onRequestPermissionsResult(int code,String[] perms,int[] grants) {
         super.onRequestPermissionsResult(code,perms,grants);
         if(code==44) toast("Check permissions, then tap Start session.");
+    }
+    private void choose(boolean deleting) {
+        JSONArray items=ledger.choices();
+        if(items.length()==0) { refresh(); return; }
+        String[] labels=new String[items.length()];
+        for(int i=0;i<labels.length;i++) {
+            JSONArray row=items.optJSONArray(i);
+            labels[i]=android.text.format.DateFormat.format("MMM d · HH:mm:ss",row.optLong(1))+"   /   "+row.optInt(2)+" phrases";
+        }
+        new AlertDialog.Builder(this).setTitle(deleting?"Delete which transcript?":"Send which transcript?")
+            .setItems(labels,(dialog,index)->{
+                long id=items.optJSONArray(index).optLong(0);
+                if(deleting) {
+                    new AlertDialog.Builder(this).setTitle("Delete text from this phone?")
+                        .setMessage("Battery history and any browser copy remain.")
+                        .setPositiveButton("Delete",(d,k)->{ledger.forget(id);refresh();}).setNegativeButton("Cancel",null).show();
+                } else if(Bridge.current==null) {
+                    try {
+                        Ledger db=ledger;
+                        new Bridge(()->db.send(id)).start();
+                        toast("Enter the code in Phone sessions.");
+                    } catch(Exception e) { toast("Could not open local connection."); }
+                }
+            }).setNegativeButton("Cancel",null).show();
     }
     private void pair() {
         Bridge bridge=Bridge.current;
@@ -112,14 +146,19 @@ public final class Home extends Activity {
     private void toast(String msg) { Toast.makeText(this,msg,Toast.LENGTH_LONG).show(); }
     private String elapsed(int t) { return String.format(Locale.ROOT,"%02d:%02d",t/60,t%60); }
     private void refresh() {
+        int count=ledger.choices().length();
+        available.setText(count==0?"No transcripts yet. Check Keep transcript before starting.":count+" available · Select by first phrase time");
+        sendText.setVisibility(count==0?View.GONE:View.VISIBLE);
+        removeText.setVisibility(count==0?View.GONE:View.VISIBLE);
         JSONArray all=ledger.recent();
         StringBuilder s=new StringBuilder();
         for(int i=0;i<all.length();i++) {
             JSONObject o=all.optJSONObject(i);
             s.append(android.text.format.DateFormat.format("MMM d · HH:mm",o.optLong("bucket")))
              .append("   /   ").append(elapsed(o.optInt("seconds"))).append("   /   ").append(o.optInt("phrases")).append(" phrases\n")
-             .append(o.optInt("commitments")).append(" commitments  ·  ").append(o.optInt("reminders")).append(" reminders  ·  ")
-             .append(o.optInt("ideas")).append(" ideas\nBattery change   ").append(-o.optInt("battery")).append(" pp\n\n");
+             .append("Battery change   ").append(-o.optInt("battery")).append(" percentage points");
+            if(o.optInt("seconds")>=600) s.append(String.format(Locale.getDefault(),"   ·   %.1f pp/h",-3600.0*o.optInt("battery")/o.optInt("seconds")));
+            s.append("\n\n");
         }
         history.setText(all.length()==0 ? "No saved sessions yet." : s.toString().trim());
         erase.setVisibility(all.length()==0?View.GONE:View.VISIBLE);
@@ -128,7 +167,10 @@ public final class Home extends Activity {
         public void run() {
             boolean active=Session.running;
             Bridge bridge=Bridge.current;
-            if(busy!=active || active) refresh();
+            if(busy!=active) refresh();
+            saveText.setVisibility(active?View.GONE:View.VISIBLE);
+            sendText.setEnabled(!active && bridge==null);
+            removeText.setEnabled(!active && bridge==null);
             busy=active;
             start.setText(active?"Stop session":"Start session");
             start.setEnabled(true);
@@ -136,7 +178,7 @@ public final class Home extends Activity {
             clock.setText(elapsed(Session.seconds)+"  ·  "+Session.phrases+" phrases");
             consent.setVisibility(active?View.GONE:View.VISIBLE);
             erase.setEnabled(!active && bridge==null);
-            share.setText(bridge==null?"Get one-time code":"Cancel access");
+            share.setText(bridge==null?"Get diagnostics code":"Cancel access");
             pairing.setText(bridge==null?"":bridge.pin()+"   "+bridge.remaining()+" s");
             open.setVisibility(bridge==null?View.GONE:View.VISIBLE);
             handler.postDelayed(this,750);

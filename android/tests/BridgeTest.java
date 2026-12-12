@@ -12,7 +12,7 @@ public class BridgeTest {
         }
     }
     public static void main(String[] args) throws Exception {
-        Bridge b=new Bridge(()->"[{\"bucket\":1800000000000,\"seconds\":94,\"phrases\":7,\"commitments\":1,\"reminders\":2,\"ideas\":1,\"battery\":1}]");
+        Bridge b=new Bridge(()->"[{\"bucket\":1800000000000,\"seconds\":94,\"phrases\":7,\"commitments\":1,\"reminders\":2,\"ideas\":1,\"battery\":1,\"segments\":[{\"at\":12,\"text\":\"TEST — café <b>plain</b>\"}]}]");
         b.start();
         if(args.length>0) { System.out.println(b.pin()); return; }
         assert send("OPTIONS",Bridge.ORIGIN,"").contains("204 No Content");

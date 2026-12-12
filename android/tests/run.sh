@@ -12,8 +12,9 @@ echo "baa839c265f37b6f7f1dafde6f1d8125b4c8422d7c4ae3ceef2c58bb6e084383  $D/linux
 unzip -qo "$D/linux.jar" -d "$D"
 export LD_LIBRARY_PATH="$D/sherpa-onnx/native/linux-x64"
 cp="$D/sherpa/classes.jar:$D/kotlin-stdlib-2.1.21.jar:$P"
-javac -cp "$cp" -d build/tests src/{Bridge,Ear,Signals}.java tests/{SpeechTest,BridgeTest}.java
+javac -cp "$cp" -d build/tests src/{Bridge,Ear,Signals,Vault}.java tests/{SpeechTest,BridgeTest,VaultTest}.java
 java -ea -cp build/tests com.magicbox.capture.BridgeTest
+java -ea -cp "build/tests:$P" com.magicbox.capture.VaultTest
 python3 tests/ledger.py
 for voice in rms awb slt; do
   ffmpeg -y -loglevel error -f lavfi -i "flite=text='I need to remember to pick up the milk tomorrow morning':voice=$voice" -ar 16000 "build/$voice.wav"

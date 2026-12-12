@@ -25,16 +25,22 @@ final class Ear implements AutoCloseable {
         stream = engine.createStream("");
         if (stream.getPtr() == 0) throw new IllegalStateException();
     }
-    int push(float[] pcm) {
+    String push(float[] pcm) {
         stream.acceptWaveform(pcm, 16000);
         samples += pcm.length;
         while (engine.isReady(stream)) engine.decode(stream);
-        if (samples < 16000 * 20 && !engine.isEndpoint(stream)) return 0;
-        // A short-lived String stays in this call only. Never log even a partial result.
-        int flags = Signals.classify(engine.getResult(stream).getText());
+        if (samples < 16000 * 20 && !engine.isEndpoint(stream)) return "";
+        String text = engine.getResult(stream).getText().trim();
         engine.reset(stream);
         samples = 0;
-        return flags;
+        return text;
+    }
+    String finish() {
+        if(samples==0) return "";
+        stream.acceptWaveform(new float[9600],16000);
+        stream.inputFinished();
+        while(engine.isReady(stream)) engine.decode(stream);
+        return engine.getResult(stream).getText().trim();
     }
     public void close() {
         stream.release();

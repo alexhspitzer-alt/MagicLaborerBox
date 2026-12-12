@@ -25,6 +25,12 @@ try {
   await expect(page.locator('#phone-rows')).toContainText('2 reminders');
   await expect(page.locator('#phone-pin')).toHaveValue('');
   await expect(page.locator('#phone-rows')).toContainText('7 phrases');
+  await expect(page.locator('.phone-transcript')).toContainText('TEST — café <b>plain</b>');
+  await expect(page.locator('.phone-transcript b')).toHaveCount(0);
+  const file = page.waitForEvent('download');
+  await page.getByText('Download transcript (.txt)').click();
+  const {readFile} = await import('node:fs/promises');
+  expect(await readFile(await (await file).path(), 'utf8')).toBe('00:12  TEST — café <b>plain</b>');
   await page.locator('#phone-sessions').screenshot({path:'android/build/panel.png'});
   await page.locator('#phone-clear').click();
   await expect(page.locator('#phone-rows')).toBeEmpty();

@@ -13,6 +13,7 @@ public final class Session extends Service {
     static volatile boolean running;
     static volatile int seconds, phrases;
     private volatile boolean cancelled;
+    private boolean keep;
     private static final long LIMIT = 30*60*1000L;
     private static final int ID = 31;
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -45,6 +46,7 @@ public final class Session extends Service {
         if (!visible(this)) { status="Enable session notifications first"; stopSelf(); return START_NOT_STICKY; }
         try { startForeground(ID,notice("Connecting")); }
         catch(RuntimeException e) { status="Could not start. Check permissions."; stopSelf(); return START_NOT_STICKY; }
+        keep=i.getBooleanExtra("text",false);
         running=true;
         seconds=phrases=0;
         status="Connecting to earbuds…";
@@ -126,8 +128,8 @@ public final class Session extends Service {
                     AudioDeviceInfo d=r.getRoutedDevice();
                     if(!bt(d) || d.getId()!=sourceId) lost.set(true);
                 },main);
-                status="Listening · Bluetooth verified";
-                getSystemService(NotificationManager.class).notify(ID,notice("Listening"));
+                status=keep?"Listening · Saving text locally":"Listening · Diagnostics only";
+                getSystemService(NotificationManager.class).notify(ID,notice(keep?"Saving text":"Diagnostics only"));
                 long start=SystemClock.elapsedRealtime(), last=start;
                 row=db.begin();
                 int offset=0, saved=0;
@@ -150,16 +152,14 @@ public final class Session extends Service {
                         if(!cancelled) end="Bluetooth disconnected. Stopped.";
                         break;
                     }
-                    int flags=ear.push(frame);
+                    String text=ear.push(frame);
                     Arrays.fill(frame,0);
                     seconds=(int)((now-start)/1000);
-                    if(flags!=0) {
+                    if(!text.isEmpty()) {
                         phrases++;
-                        if((flags&Signals.COMMITMENT)!=0) commitments++;
-                        if((flags&Signals.REMINDER)!=0) reminders++;
-                        if((flags&Signals.IDEA)!=0) ideas++;
+                        if(keep) db.add(row,seconds,text);
                     }
-                    if(flags!=0 || seconds-saved>=5) {
+                    if(!text.isEmpty() || seconds-saved>=5) {
                         if(!visible(this)) { end="Notifications unavailable. Stopped."; break; }
                         AudioRecordingConfiguration info=rec.getActiveRecordingConfiguration();
                         if(mgr.isMicrophoneMute() || (info!=null && info.isClientSilenced())) {
@@ -167,6 +167,14 @@ public final class Session extends Service {
                         }
                         db.save(row,seconds,phrases,commitments,reminders,ideas,base-battery());
                         saved=seconds;
+                    }
+                }
+                if((cancelled || end.startsWith("30-minute")) && !lost.get() && routed(rec,mgr,chosen)) {
+                    rec.stop();
+                    String tail=ear.finish();
+                    if(!tail.isEmpty()) {
+                        phrases++;
+                        if(keep) db.add(row,seconds,tail);
                     }
                 }
             }
