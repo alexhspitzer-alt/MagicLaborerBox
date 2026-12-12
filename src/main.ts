@@ -26,6 +26,51 @@ chatTemperature.addEventListener('input', () => {
 });
 
 const cachedModels = element<HTMLDetailsElement>('cached-models');
+const sortBy = element<HTMLSelectElement>('catalog-sort');
+const direction = element<HTMLButtonElement>('catalog-direction');
+const rows = element('catalog-rows');
+let reverse = false;
+const catalog = MODELS.map(model => {
+  const type = model.specialty ?? (model.mode === 'image' ? 'Image' :
+    model.id.includes('Coder') ? 'Coding' : model.id.startsWith('Qwen3-') ? 'Reasoning' :
+    model.id.includes('Chat') ? 'Chat' : 'Instruct');
+  const params = model.backend === 'sd-turbo' ? '' : model.mode === 'image'
+    ? model.name.split(' ').pop()! : model.size.split(' ')[0];
+  const parameters = params ? parseFloat(params) * (params.endsWith('B') ? 1000 : 1) : Infinity;
+  const download = model.cacheMiB;
+  const size = download >= 1024 ? (download / 1024).toFixed(2) + ' GiB' : download + ' MiB';
+  const button = document.createElement('button');
+  button.type = 'button';
+  const name = document.createElement('strong'), info = document.createElement('span'), badge = document.createElement('span');
+  name.textContent = model.name;
+  info.textContent = [type, params, '~' + size, model.requiresF16 ? 'FP16 required' : ''].filter(Boolean).join(' · ');
+  badge.textContent = 'Checking…';
+  button.append(name, info, badge);
+  button.onclick = () => {
+    if (busy || laborerLocked) return;
+    if (selected !== model.id) select(model.mode, model.id);
+    cachedModels.open = false;
+    element('model-select').focus();
+    element('model-select').scrollIntoView({ block: 'center' });
+  };
+  return { model, type, parameters, download, button, badge, ready: false };
+});
+function orderCatalog() {
+  const sorted = [...catalog].sort((a, b) => {
+    const diff = sortBy.value === 'type' ? a.type.localeCompare(b.type)
+      : sortBy.value === 'parameters' ? a.parameters - b.parameters
+      : sortBy.value === 'download' ? a.download - b.download : Number(b.ready) - Number(a.ready);
+    return (diff || a.parameters - b.parameters || a.model.name.localeCompare(b.model.name)) * (reverse ? -1 : 1);
+  });
+  rows.replaceChildren(...sorted.map(item => item.button));
+}
+sortBy.onchange = () => { orderCatalog(); rows.scrollTop = 0; };
+direction.onclick = () => {
+  reverse = !reverse;
+  direction.textContent = reverse ? '↓ Descending' : '↑ Ascending';
+  orderCatalog(); rows.scrollTop = 0;
+};
+orderCatalog();
 let cacheScan = 0;
 async function refreshCachedModels() {
   if (!cachedModels.open) return;
@@ -33,30 +78,20 @@ async function refreshCachedModels() {
   const status = element('cached-models-status');
   status.textContent = 'Checking this browser’s cache…';
   status.hidden = false;
+  element("cached-models-inventory").hidden = false;
   const checks = await Promise.allSettled(MODELS.map(model =>
     model.mode === 'text' ? modelCacheInfo(model.id) : imageCacheInfo(model.id)
   ));
   if (scan !== cacheScan || !cachedModels.open) return;
-  const ready: HTMLLIElement[] = [];
-  const needed: HTMLLIElement[] = [];
-  MODELS.forEach((model, index) => {
+  catalog.forEach((item, index) => {
     const check = checks[index];
-    const item = document.createElement('li');
-    const size = model.cacheMiB >= 1024 ? `${(model.cacheMiB / 1024).toFixed(2)} GiB` : `${model.cacheMiB} MiB`;
-    item.textContent = `${model.name} · ~${size}`;
-    if (check.status === 'rejected') item.textContent += ' · cache status unavailable';
-    (check.status === 'fulfilled' && check.value.complete ? ready : needed).push(item);
+    item.ready = check.status === 'fulfilled' && check.value.complete;
+    item.button.classList.toggle('cached', item.ready);
+    item.badge.textContent = item.ready ? '✓ Cached · Ready to load' :
+      check.status === 'rejected' || !('caches' in globalThis) ? 'Cache unknown' : 'Download needed';
   });
-  for (const [id, items, empty] of [
-    ['cached-models-ready', ready, 'No fully cached models in this browser.'],
-    ['cached-models-needed', needed, 'All models are cached.'],
-  ] as const) {
-    const fallback = document.createElement('li');
-    fallback.textContent = empty;
-    element(id).replaceChildren(...(items.length ? items : [fallback]));
-  }
-  status.hidden = true;
-  element('cached-models-inventory').hidden = false;
+  status.textContent = catalog.filter(item => item.ready).length + ' cached · ' + catalog.length + ' models';
+  orderCatalog();
 }
 cachedModels.addEventListener('toggle', () => { void refreshCachedModels(); });
 window.addEventListener('focus', () => { void refreshCachedModels(); });
@@ -80,6 +115,10 @@ let updateBuilder: (() => void) | undefined;
 const inference = new Inference(error => { loaded = false; ui.error(error); controls(); });
 const imageInference = new ImageInference();
 function controls(generating = false) {
+  catalog.forEach(({ button, model }) => {
+    button.disabled = busy || laborerLocked;
+    button.setAttribute('aria-pressed', String(model.id === selected));
+  });
   updateBuilder?.();
   ui.controls(loaded, busy || laborerLocked, supported, generating);
   chatTemperature.disabled = mode !== 'text' || busy || laborerLocked;

@@ -6,13 +6,25 @@ export type ModelOption = {
   id: string; name: string; mode: Mode; size: string; context: string; description: string;
   backend?: 'sd-turbo' | 'janus'; repo?: string; role?: string; requiresF16?: boolean;
   contextTokens?: number; maxOutputTokens?: number;
-  cacheMiB: number;
+  cacheMiB: number; specialty?: string;
   lowMemory?: boolean; stagedLoading?: boolean;
 };
 const compactText = {
   context: '2,048 tokens · up to 512 output tokens',
   contextTokens: 2048, maxOutputTokens: 512, requiresF16: true, lowMemory: true,
 };
+function textOption(key: string, name: string, parameters: string, cacheMiB: number, specialty: string): ModelOption {
+  const description = ({
+    Base: 'Pretrained for continuation. The app still sends chat prompts, so instruction following may be unreliable.',
+    Reasoning: 'Allow extra output tokens for intermediate reasoning.',
+    Coding: 'Code generation, debugging and explanation.',
+    Math: 'Tuned for mathematical problems.',
+    Chat: 'Conversational responses and multi-turn dialogue.',
+  } as Record<string, string>)[specialty] ?? 'General instruction following.';
+  return { id: key + '-q4f32_1-MLC', mode: 'text', name, specialty, cacheMiB,
+    size: parameters + ' · 4-bit', context: '4,096 tokens', description };
+}
+
 export const MODELS: ModelOption[] = [
   { id: MODEL_ID, name: 'SmolLM2 360M Instruct', mode: 'text', cacheMiB: 196, size: '360M · 4-bit · ~194 MiB weights', context: '4,096 tokens', description: 'Smallest download. A good starting point for constrained devices.' },
   { id: 'Qwen2.5-0.5B-Instruct-q4f32_1-MLC', name: 'Qwen2.5 0.5B Instruct', mode: 'text', cacheMiB: 272, size: '0.5B · 4-bit · ~265 MiB weights', context: '4,096 tokens', description: 'Compact general-purpose instruction model.' },
@@ -23,7 +35,26 @@ export const MODELS: ModelOption[] = [
   { id: 'SmolLM2-1.7B-Instruct-q4f32_1-MLC', name: 'SmolLM2 1.7B Instruct', mode: 'text', cacheMiB: 920, size: '1.7B · 4-bit', context: '4,096 tokens', description: 'A larger SmolLM2 option for instruction following.' },
   { id: 'Qwen2.5-3B-Instruct-q4f32_1-MLC', name: 'Qwen2.5 3B Instruct', mode: 'text', cacheMiB: 1663, size: '3B · 4-bit · ~1,656 MiB weights', context: '4,096 tokens', description: 'A step up in text capability. Estimated GPU allocation: ~2,894 MB, plus browser overhead. Try this before the 7B model.' },
   { id: 'Llama-3.2-3B-Instruct-q4f32_1-MLC', name: 'Llama 3.2 3B Instruct', mode: 'text', cacheMiB: 1732, size: '3B · 4-bit · ~1,724 MiB weights', context: '4,096 tokens', description: 'An alternative larger instruct model. Estimated GPU allocation: ~2,952 MB, plus browser overhead.' },
-  { id: 'Qwen2.5-7B-Instruct-q4f32_1-MLC', name: 'Qwen2.5 7B Instruct', mode: 'text', cacheMiB: 4093, size: '7B · 4-bit · ~4,086 MiB weights', context: '4,096 tokens', description: 'Largest text option. Estimated GPU allocation: ~5,900 MB, plus browser overhead; may exceed phone memory. Slow generations are allowed to finish.' },
+  { id: 'Qwen2.5-7B-Instruct-q4f32_1-MLC', name: 'Qwen2.5 7B Instruct', mode: 'text', cacheMiB: 4093, size: '7B · 4-bit · ~4,086 MiB weights', context: '4,096 tokens', description: 'Large text option. Estimated GPU allocation: ~5,900 MB, plus browser overhead; may exceed phone memory. Slow generations are allowed to finish.' },
+  textOption('Qwen2.5-Coder-0.5B-Instruct', 'Qwen2.5 Coder 0.5B', '0.5B', 272, 'Coding'),
+  textOption('Qwen2.5-Coder-3B-Instruct', 'Qwen2.5 Coder 3B', '3B', 1663, 'Coding'),
+  textOption('Qwen2.5-Coder-7B-Instruct', 'Qwen2.5 Coder 7B', '7B', 4093, 'Coding'),
+  textOption('Qwen2.5-Math-1.5B-Instruct', 'Qwen2.5 Math 1.5B', '1.5B', 835, 'Math'),
+  textOption('Qwen2-Math-7B-Instruct', 'Qwen2 Math 7B', '7B', 4093, 'Math'),
+  textOption('OLMo-2-0425-1B-Instruct', 'OLMo 2 1B Instruct', '1B', 780, 'Instruct'),
+  textOption('stablelm-2-zephyr-1_6b', 'StableLM 2 Zephyr 1.6B', '1.6B', 905, 'Chat'),
+  textOption('Hermes-3-Llama-3.2-3B', 'Hermes 3 Llama 3.2 3B', '3B', 1732, 'Chat'),
+  textOption('Qwen3-1.7B', 'Qwen3 1.7B', '1.7B', 960, 'Reasoning'),
+  textOption('Qwen3-4B', 'Qwen3 4B', '4B', 2240, 'Reasoning'),
+  textOption('Qwen3-8B', 'Qwen3 8B', '8B', 4500, 'Reasoning'),
+  textOption('DeepSeek-R1-Distill-Qwen-7B', 'DeepSeek R1 Distill Qwen 7B', '7B', 4093, 'Reasoning'),
+  textOption('Ministral-3-3B-Base-2512', 'Ministral 3 3B Base', '3B', 2050, 'Base'),
+  textOption('Ministral-3-3B-Reasoning-2512', 'Ministral 3 3B Reasoning', '3B', 2050, 'Reasoning'),
+  textOption('Ministral-3-3B-Instruct-2512-BF16', 'Ministral 3 3B Instruct', '3B', 2050, 'Instruct'),
+  textOption('Phi-4-mini-instruct', 'Phi 4 Mini 3.8B Instruct', '3.8B', 2200, 'Instruct'),
+  textOption('gemma-2-2b-it', 'Gemma 2 2B Instruct', '2B', 1470, 'Instruct'),
+  textOption('Mistral-7B-Instruct-v0.3', 'Mistral 7B Instruct v0.3', '7B', 3900, 'Instruct'),
+  textOption('Llama-3.1-8B-Instruct', 'Llama 3.1 8B Instruct', '8B', 4500, 'Instruct'),
   { ...compactText, id: 'SmolLM2-360M-Instruct-q4f16_1-MLC', name: 'SmolLM2 360M · low memory', mode: 'text', cacheMiB: 196, size: '360M · 4-bit', description: 'The lightest text option on devices with GPU float16. Good for short, simple jobs.' },
   { ...compactText, id: 'Qwen2.5-0.5B-Instruct-q4f16_1-MLC', name: 'Qwen2.5 0.5B · low memory', mode: 'text', cacheMiB: 272, size: '0.5B · 4-bit', description: 'General-purpose Qwen with 16-bit computation and a shorter context. Requires GPU float16.' },
   { ...compactText, id: 'gemma3-1b-it-q4f16_1-MLC', name: 'Gemma 3 1B · low memory', mode: 'text', cacheMiB: 573, size: '1B · 4-bit', description: 'Compact Gemma instruction model. Requires GPU float16.' },

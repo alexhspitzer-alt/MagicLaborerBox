@@ -14,14 +14,18 @@
       <div class="model-picker"><label for="mode-select">Generate<select id="mode-select"><option value="text">Text / chat</option><option value="image">Image / drawing</option></select></label><label for="model-select">Model<select id="model-select"></select></label></div>
       <p id="model-description" class="hint model-description"></p>
       <details id="cached-models" class="cached-models">
-        <summary>Cached models</summary>
+        <summary>Model list</summary>
         <p id="cached-models-status" class="hint" role="status"></p>
         <div id="cached-models-inventory" hidden>
-          <p class="hint">Approximate disk space for model files. Browser overhead and runtime files can add to these sizes. Both SD Turbo variants share model files.</p>
-          <h3>Ready</h3>
-          <ul id="cached-models-ready"></ul>
-          <h3>Download needed</h3>
-          <ul id="cached-models-needed"></ul>
+          <div class="catalog-tools">
+            <select id="catalog-sort" aria-label="Sort models by">
+              <option value="ready">Cached first</option><option value="type">Type</option>
+              <option value="parameters">Model size</option><option value="download">Download size</option>
+            </select>
+            <button type="button" class="secondary" id="catalog-direction">↑ Ascending</button>
+          </div>
+          <p class="hint">Tap to select. Downloads are estimates, separate from GPU memory. Both SD Turbo options share files. Cached models still require compatible hardware.</p>
+          <div id="catalog-rows"></div>
         </div>
       </details>
       <dl class="stats">
