@@ -1,3 +1,4 @@
+import './phone-sessions';
 import { research, constrainedResearch } from './research';
 import { installTaskBuilder } from './task-builder';
 import { installLaborer } from './laborer';

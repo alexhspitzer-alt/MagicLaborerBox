@@ -64,3 +64,6 @@ select:focus-visible{outline:2px solid #dfb36e;outline-offset:3px}select:disable
   margin: 0;
   padding: 0;
 }
+
+#phone-form .queue-actions { margin-top: 12px; flex-wrap: wrap; }
+#phone-form button { min-height: 48px; }

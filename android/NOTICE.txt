@@ -1,0 +1,5 @@
+Magic Capture includes a modified streaming loop based on k2-fsa/sherpa-onnx android/SherpaOnnx, sherpa-onnx 1.12.20, and Zipformer EN 20M 2023-02-17 (Apache License 2.0).
+https://github.com/k2-fsa/sherpa-onnx
+https://huggingface.co/desh2608/icefall-asr-librispeech-pruned-transducer-stateless7-streaming-small
+Kotlin standard library 2.1.21, Copyright JetBrains s.r.o. and contributors (Apache License 2.0).
+ONNX Runtime, Microsoft Corporation, MIT License.

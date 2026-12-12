@@ -1,0 +1,4 @@
+build/
+.deps/
+*.p12
+*.apk
