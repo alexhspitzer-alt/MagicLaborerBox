@@ -76,3 +76,14 @@ export async function cacheApp(): Promise<void> {
     check();
   });
 }
+
+// Runtime libraries can be shared across models. Leave them cached.
+export async function ejectTextModel(id: string) {
+  const prefix = modelBase(id);
+  for (const name of ['webllm/model', 'webllm/config']) {
+    const cache = await caches.open(name);
+    for (const key of await cache.keys()) {
+      if (key.url.startsWith(prefix)) await cache.delete(key);
+    }
+  }
+}

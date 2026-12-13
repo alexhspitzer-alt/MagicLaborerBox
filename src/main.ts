@@ -7,11 +7,11 @@ import './style.css';
 import { detectDevice } from './device';
 import { Inference } from './inference';
 import { ImageInference } from './image-inference';
-import { imageCacheInfo } from './image-cache';
+import { ejectImageModel, imageCacheInfo } from './image-cache';
 import { readImages, saveImage, clearImages, type SavedImage } from './image-history';
-import { cacheApp, modelCacheInfo, readChat, saveChat, clearChat, storageInfo, type Message } from './persistence';
+import { ejectTextModel, cacheApp, modelCacheInfo, readChat, saveChat, clearChat, storageInfo, type Message } from './persistence';
 import { UI, element } from './ui';
-import { textModel } from './text-model';
+import { modelBase, textModel } from './text-model';
 import { MODELS, MODEL_ID, CONTEXT_SIZE, MAX_OUTPUT_TOKENS, getModel, type Mode } from './model';
 
 const ui = new UI();
@@ -53,7 +53,16 @@ const catalog = MODELS.map(model => {
     element('model-select').focus();
     element('model-select').scrollIntoView({ block: 'center' });
   };
-  return { model, type, parameters, download, button, badge, ready: false };
+  const row = document.createElement('div');
+  const eject = document.createElement('button');
+  eject.type = 'button';
+  eject.className = 'eject';
+  eject.hidden = true;
+  eject.textContent = '⏏ Eject';
+  eject.setAttribute('aria-label', 'Eject ' + model.name);
+  eject.onclick = () => void ejectModel(model);
+  row.append(button, eject);
+  return { model, type, parameters, download, button, badge, row, eject, ready: false };
 });
 function orderCatalog() {
   const sorted = [...catalog].sort((a, b) => {
@@ -62,7 +71,7 @@ function orderCatalog() {
       : sortBy.value === 'download' ? a.download - b.download : Number(b.ready) - Number(a.ready);
     return (diff || a.parameters - b.parameters || a.model.name.localeCompare(b.model.name)) * (reverse ? -1 : 1);
   });
-  rows.replaceChildren(...sorted.map(item => item.button));
+  rows.replaceChildren(...sorted.map(item => item.row));
 }
 sortBy.onchange = () => { orderCatalog(); rows.scrollTop = 0; };
 direction.onclick = () => {
@@ -83,14 +92,24 @@ async function refreshCachedModels() {
     model.mode === 'text' ? modelCacheInfo(model.id) : imageCacheInfo(model.id)
   ));
   if (scan !== cacheScan || !cachedModels.open) return;
+  const sizes = new Map<string, number>();
   catalog.forEach((item, index) => {
     const check = checks[index];
     item.ready = check.status === 'fulfilled' && check.value.complete;
     item.button.classList.toggle('cached', item.ready);
-    item.badge.textContent = item.ready ? '✓ Cached · Ready to load' :
+    item.eject.hidden = !item.ready;
+    if (check.status === 'fulfilled' && item.ready) {
+      const key = item.model.mode === 'text' ? modelBase(item.model.id) : item.model.repo!;
+      sizes.set(key, Math.max(sizes.get(key) ?? 0, item.download));
+    }
+    item.badge.textContent = item.ready ? 'Cached' :
       check.status === 'rejected' || !('caches' in globalThis) ? 'Cache unknown' : 'Download needed';
   });
-  status.textContent = catalog.filter(item => item.ready).length + ' cached · ' + catalog.length + ' models';
+  const total = [...sizes.values()].reduce((a, b) => a + b, 0);
+  const size = total >= 1024 ? (total / 1024).toFixed(2) + ' GiB' : total + ' MiB';
+  status.textContent = !('caches' in globalThis) ? 'Cache unavailable' :
+    catalog.filter(item => item.ready).length + ' of ' + catalog.length + ' cached · Model storage ~' + size +
+    (checks.some(check => check.status === 'rejected') ? ' (partial scan)' : '');
   orderCatalog();
 }
 cachedModels.addEventListener('toggle', () => { void refreshCachedModels(); });
@@ -115,7 +134,8 @@ let updateBuilder: (() => void) | undefined;
 const inference = new Inference(error => { loaded = false; ui.error(error); controls(); });
 const imageInference = new ImageInference();
 function controls(generating = false) {
-  catalog.forEach(({ button, model }) => {
+  catalog.forEach(({ button, model, eject }) => {
+    eject.disabled = busy || laborerLocked;
     button.disabled = busy || laborerLocked;
     button.setAttribute('aria-pressed', String(model.id === selected));
   });
@@ -123,6 +143,37 @@ function controls(generating = false) {
   ui.controls(loaded, busy || laborerLocked, supported, generating);
   chatTemperature.disabled = mode !== 'text' || busy || laborerLocked;
   element('chat-temperature-setting').hidden = mode !== 'text';
+}
+async function ejectModel(model: typeof MODELS[number]) {
+  if (busy || laborerLocked) return;
+  const note = model.backend === 'sd-turbo'
+    ? 'Shared files stay until both SD Turbo options are ejected, so this may free little space.'
+    : 'You’ll need to download it again to use it. Chats and settings will stay.';
+  if (!window.confirm('Are you sure you want to eject ' + model.name + ' from this browser?\n\n' + note)) return;
+  busy = true;
+  controls();
+  ui.clearError();
+  try {
+    if (selected === model.id) {
+      selectionVersion++;
+      inference.unload();
+      imageInference.unload();
+      loaded = modelCached = false;
+      element('load').textContent = 'Load model';
+      element('size').textContent = model.size;
+      offlineReadiness();
+    }
+    if (model.mode === 'text') await ejectTextModel(model.id);
+    else await ejectImageModel(model.id);
+    ui.status(model.name + ' ejected.');
+  } catch (error) {
+    ui.error(error);
+    ui.status('Could not finish ejecting ' + model.name + '.');
+  } finally {
+    await Promise.all([refreshCachedModels(), refreshStorage()]);
+    busy = false;
+    controls();
+  }
 }
 function offlineReadiness() {
   element('offline-status').textContent = appCached && modelCached

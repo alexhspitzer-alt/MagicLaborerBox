@@ -57,3 +57,19 @@ export async function imageAssetCache() {
     },
   };
 }
+
+export async function ejectImageModel(id: string) {
+  const cache = await caches.open(IMAGE_CACHE);
+  const target = manifestURL(id);
+  const manifest = await cache.match(target);
+  if (!manifest) return;
+  const unused = new Set<string>((await manifest.json()).urls);
+  const prefix = manifestURL('').replace('.json', '');
+  for (const key of await cache.keys()) {
+    if (key.url === target || !key.url.startsWith(prefix)) continue;
+    const other = await cache.match(key);
+    if (other) for (const url of (await other.json()).urls) unused.delete(url);
+  }
+  for (const url of unused) await cache.delete(url);
+  await cache.delete(target);
+}

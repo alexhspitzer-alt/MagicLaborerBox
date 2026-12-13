@@ -83,3 +83,7 @@ select:focus-visible{outline:2px solid #dfb36e;outline-offset:3px}select:disable
   .catalog-tools { flex-wrap:wrap }
   .catalog-tools select { flex:1 1 140px }
 }
+#catalog-rows > div { display:flex; gap:6px }
+#catalog-rows button:first-child { flex:1; min-width:0; overflow-wrap:anywhere }
+#catalog-rows button.eject { display:block; text-align:center; background:#19344a; color:#cce9ff; border-color:#508cbe; padding:8px; min-width:76px; min-height:48px }
+#cached-models-status { color:#cce9ff; font-size:13px }
