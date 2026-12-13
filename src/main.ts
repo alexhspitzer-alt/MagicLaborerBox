@@ -15,6 +15,20 @@ import { modelBase, textModel } from './text-model';
 import { MODELS, MODEL_ID, CONTEXT_SIZE, MAX_OUTPUT_TOKENS, getModel, type Mode } from './model';
 
 const ui = new UI();
+const defaultPrompt = 'You are a helpful assistant. Answer clearly and honestly.';
+function setupPrompt(scope: 'chat' | 'queue', key: string) {
+  const field = element<HTMLTextAreaElement>(scope + '-system');
+  field.value = defaultPrompt;
+  try { field.value = localStorage.getItem(key) ?? defaultPrompt; } catch { /* Optional storage */ }
+  const save = () => {
+    try { localStorage.setItem(key, field.value); } catch { /* Session only */ }
+  };
+  field.addEventListener('input', save);
+  element(scope + '-reset').onclick = () => { field.value = defaultPrompt; save(); };
+  return field;
+}
+const chatSystem = setupPrompt('chat', 'magic-laborer.chat-system.v1');
+setupPrompt('queue', 'magic-laborer.system-prompt.v1');
 const chatTemperature = element<HTMLInputElement>('chat-temperature');
 const chatTemperatureKey = 'magic-laborer.chat-temperature.v1';
 try { chatTemperature.value = localStorage.getItem(chatTemperatureKey) ?? ''; }
@@ -151,6 +165,8 @@ function controls(generating = false) {
   updateBuilder?.();
   ui.controls(loaded, busy || laborerLocked, supported, generating);
   chatTemperature.disabled = mode !== 'text' || busy || laborerLocked;
+  chatSystem.disabled = element<HTMLButtonElement>('chat-reset').disabled = chatTemperature.disabled;
+  element('chat-system-setting').hidden = mode !== 'text';
   element('chat-temperature-setting').hidden = mode !== 'text';
 }
 async function ejectModel(model: typeof MODELS[number]) {
@@ -323,7 +339,7 @@ element<HTMLFormElement>('chat').addEventListener('submit', async event => {
       const reason = await inference.generate(input, delta => {
         answer!.content += delta; ui.append(delta);
         if (performance.now() - checkpoint > 1000) { persist(); checkpoint = performance.now(); }
-      }, usage => { element('speed').textContent = `${usage.extra.decode_tokens_per_s.toFixed(2)} tokens/s · ${usage.completion_tokens} tokens`; }, { temperature });
+      }, usage => { element('speed').textContent = `${usage.extra.decode_tokens_per_s.toFixed(2)} tokens/s · ${usage.completion_tokens} tokens`; }, { temperature, system: chatSystem.value.trim() || null });
       const model = getModel(selected);
       ui.status(reason === 'length' ? `Reached the response or context limit (${(model.maxOutputTokens ?? MAX_OUTPUT_TOKENS).toLocaleString()} output / ${(model.contextTokens ?? CONTEXT_SIZE).toLocaleString()} total tokens). Continue or start a new chat as needed.` : 'Ready.');
     }
