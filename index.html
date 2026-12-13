@@ -20,11 +20,12 @@
           <div class="catalog-tools">
             <select id="catalog-sort" aria-label="Sort models by">
               <option value="ready">Cached first</option><option value="type">Type</option>
+              <option value="low">Low memory first</option><option value="gpu">GPU memory</option>
               <option value="parameters">Model size</option><option value="download">Download size</option>
             </select>
             <button type="button" class="secondary" id="catalog-direction">↑ Ascending</button>
           </div>
-          <p class="hint">Tap to select. Downloads are estimates, separate from GPU memory. Both SD Turbo options share files. Cached models still require compatible hardware.</p>
+          <p class="hint">Tap to select. GPU estimates use WebLLM’s default contexts. Shorter contexts may use less. Image models show weights only and need extra working memory. Browser overhead varies. Both SD Turbo options share files.</p>
           <div id="catalog-rows"></div>
         </div>
       </details>

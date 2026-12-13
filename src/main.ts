@@ -39,11 +39,18 @@ const catalog = MODELS.map(model => {
   const parameters = params ? parseFloat(params) * (params.endsWith('B') ? 1000 : 1) : Infinity;
   const download = model.cacheMiB;
   const size = download >= 1024 ? (download / 1024).toFixed(2) + ' GiB' : download + ' MiB';
+  // WebLLM estimates are for its published configuration, before our context overrides.
+  // For staged SD Turbo only the largest network (unet/model.onnx, 1.73 GB) loads at once.
+  const gpu = model.mode === 'text' ? textModel(model.id).vram_required_MB
+    : model.stagedLoading ? 1730 : download * 1048576 / 1e6;
+  const memory = gpu == null ? 'GPU estimate unavailable' : model.mode === 'text'
+    ? '~' + Math.round(gpu).toLocaleString('en-US') + ' MB GPU'
+    : '~' + (gpu / 1000).toFixed(2) + ' GB ' + (model.stagedLoading ? 'largest stage' : 'weights') + ' + overhead';
   const button = document.createElement('button');
   button.type = 'button';
   const name = document.createElement('strong'), info = document.createElement('span'), badge = document.createElement('span');
   name.textContent = model.name;
-  info.textContent = [type, params, '~' + size, model.requiresF16 ? 'FP16 required' : ''].filter(Boolean).join(' · ');
+  info.textContent = [type, params, '~' + size + ' download', memory, model.requiresF16 ? 'FP16 required' : ''].filter(Boolean).join(' · ');
   badge.textContent = 'Checking…';
   button.append(name, info, badge);
   button.onclick = () => {
@@ -62,11 +69,13 @@ const catalog = MODELS.map(model => {
   eject.setAttribute('aria-label', 'Eject ' + model.name);
   eject.onclick = () => void ejectModel(model);
   row.append(button, eject);
-  return { model, type, parameters, download, button, badge, row, eject, ready: false };
+  return { model, type, parameters, download, gpu: gpu ?? Infinity, memory, button, badge, row, eject, ready: false };
 });
 function orderCatalog() {
   const sorted = [...catalog].sort((a, b) => {
     const diff = sortBy.value === 'type' ? a.type.localeCompare(b.type)
+      : sortBy.value === 'low' ? Number(!!b.model.lowMemory) - Number(!!a.model.lowMemory) || a.gpu - b.gpu
+      : sortBy.value === 'gpu' ? a.gpu - b.gpu
       : sortBy.value === 'parameters' ? a.parameters - b.parameters
       : sortBy.value === 'download' ? a.download - b.download : Number(b.ready) - Number(a.ready);
     return (diff || a.parameters - b.parameters || a.model.name.localeCompare(b.model.name)) * (reverse ? -1 : 1);
@@ -220,7 +229,8 @@ function updateSelection() {
   element('model').textContent = model.name;
   element('size').textContent = model.size;
   element('context').textContent = model.context;
-  element('model-description').textContent = model.description;
+  const entry = catalog.find(item => item.model.id === model.id)!;
+  element('model-description').textContent = entry.memory + ' · ' + model.description;
   element('terminal-title').textContent = mode === 'text' ? 'CONVERSATION / LOCAL' : 'IMAGE GALLERY / LOCAL';
   element('clear').textContent = mode === 'text' ? 'New chat' : 'Clear gallery';
   element('send').textContent = mode === 'text' ? 'Send ↗' : 'Draw ↗';
