@@ -19,6 +19,12 @@ export function installLaborer(host: Host) {
   let destination = '';
   let singleTabLock: (() => void) | undefined;
   const status = (text: string) => { element('queue-status').textContent = text; };
+  const systemPrompt = element<HTMLTextAreaElement>('queue-system');
+  const systemKey = 'magic-laborer.system-prompt.v1';
+  try { systemPrompt.value = localStorage.getItem(systemKey) ?? ''; } catch { /* Optional persistence. */ }
+  systemPrompt.addEventListener('input', () => {
+    try { localStorage.setItem(systemKey, systemPrompt.value); } catch { /* Usable without storage. */ }
+  });
   const temperature = element<HTMLInputElement>('queue-temperature');
   const preview = element<HTMLDetailsElement>('queue-preview');
   const previewStatus = element('queue-preview-status');
@@ -29,6 +35,7 @@ export function installLaborer(host: Host) {
     element<HTMLButtonElement>('queue-pause').disabled = !active;
     for (const id of ['queue-url', 'queue-key', 'queue-worker']) element<HTMLInputElement>(id).disabled = active;
     temperature.disabled = active;
+    systemPrompt.disabled = active;
   };
   const renderPreview = (reply: Reply, focusedJob?: string) => {
     if (!reply.upcoming) return;
@@ -325,3 +332,4 @@ export function installLaborer(host: Host) {
 const delay = (ms: number) => new Promise<void>(resolve => window.setTimeout(resolve, ms));
 
 const isTransient = (error: unknown) => /timed out|lock timeout|holding the lock|did not connect|disconnected|network|failed to fetch/i.test(String(error));
+

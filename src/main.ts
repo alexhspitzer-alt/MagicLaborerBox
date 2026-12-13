@@ -384,9 +384,10 @@ async function generateJob(job: Pick<Job, 'id' | 'instructions' | 'input' | 'max
   const jobInput = comicJob ? job.input.trim().slice(0, 140) : job.input.trim();
   const choiceLiterals = choices?.map(choice => JSON.stringify(choice));
   const choiceInstruction = choiceLiterals && !useJobChoicePrompt ? `Return exactly one of these choices: ${choiceLiterals.join(', ')}.` : '';
+  const system = element<HTMLTextAreaElement>('queue-system').value.trim() || null;
   const input = [promptInstructions, jobInput, choiceInstruction].filter(Boolean).join('\n\n');
   // Conservative byte bound; the runtime tokenizer remains authoritative.
-  if (new TextEncoder().encode(input).length + tokens + 128 > limit) throw new Error('Job is too large for this model. Split the input into smaller rows.');
+  if (new TextEncoder().encode((system ?? '') + input).length + tokens + 128 > limit) throw new Error('Job is too large for this model. Split the input into smaller rows.');
   const start = performance.now();
   const timer = window.setInterval(() => ui.elapsed((performance.now() - start) / 1000), 250);
   try {
@@ -395,7 +396,7 @@ async function generateJob(job: Pick<Job, 'id' | 'instructions' | 'input' | 'max
     const finishReason = await inference.generate([{ role: 'user', content: input }], onText,
       usage => { element('speed').textContent = `${usage.extra.decode_tokens_per_s.toFixed(2)} tokens/s · ${usage.completion_tokens} tokens`; },
       {
-        system: null, maxTokens: tokens, temperature,
+        system, maxTokens: tokens, temperature,
         onScores: value => { scores = value; },
         responseFormat: grammar ? { type: 'grammar', grammar } : undefined,
       });
@@ -424,7 +425,7 @@ const addJobs = installLaborer({
     const storageKey = 'magic-laborer.research-checkpoint.v1';
     const tag = job.instructions.match(temperaturePrefix);
     const researchTemperature = temperatureOverride ?? (tag ? Number(tag[1]) : undefined);
-    const identity = JSON.stringify([job.id, job.lease, selected, question, researchTemperature]);
+    const identity = JSON.stringify([job.id, job.lease, selected, question, researchTemperature, element<HTMLTextAreaElement>('queue-system').value.trim()]);
     let steps: Record<string, unknown> = {};
     try {
       const saved = JSON.parse(localStorage.getItem(storageKey) || 'null');
@@ -467,3 +468,4 @@ updateBuilder = installTaskBuilder({
   },
 });
 updateBuilder();
+
