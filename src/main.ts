@@ -1,4 +1,5 @@
 import './phone-sessions';
+import { searchSources, sourceGroups } from './research-sources';
 import { research, constrainedResearch } from './research';
 import { installTaskBuilder } from './task-builder';
 import { installLaborer } from './laborer';
@@ -435,6 +436,18 @@ const addJobs = installLaborer({
   lock: value => { laborerLocked = value; controls(); },
   async generate(job: Job, onText, temperatureOverride, choices) {
     const format = job.format.trim().toLowerCase();
+    if (format === 'research-lookup') {
+      // Sheets supplies the selected adapter on line one and its query below.
+      const [sourceId, ...lines] = job.input.trim().split(/\r?\n/);
+      const query = lines.join('\n').trim();
+      const source = sourceGroups.flatMap(group => group.tools)
+        .find(tool => tool.id === sourceId.trim().toLowerCase());
+      if (!source || !query) throw new Error('Lookup requires a source ID and a query on separate lines.');
+      const [first] = await searchSources(source, query, new Set());
+      if (!first) return { finishReason: 'no_evidence', model: selected };
+      onText(first.excerpt.slice(0, 1200) + '\n' + first.url);
+      return { finishReason: 'stop', model: selected };
+    }
     if (format !== 'research' && format !== 'research-constrained') return generateJob(job, onText, temperatureOverride, choices);
     const question = job.input.trim() || job.instructions.trim();
     // The queue recovers the same lease after a reload. Replay completed research steps for that lease.
