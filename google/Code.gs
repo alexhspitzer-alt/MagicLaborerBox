@@ -38,7 +38,19 @@ function queueRequest(request) {
     const sheet = ss.getSheetByName('Jobs');
     validateHeaders_(sheet);
     const leaseIndex = sheet.getRange(1, 19).getValues()[0][0] === 'Lease hours' ? 18 : -1;
-    const rows = sheet.getLastRow() < 2 ? [] : sheet.getRange(2, 1, sheet.getLastRow() - 1, Math.max(HEADERS.length, leaseIndex + 1)).getValues();
+    const count = sheet.getLastRow() - 1;
+    // Never bulk-read results, scores, or research logs.
+    const preview = ['ping', 'setReady', 'addJobs'].includes(request.action);
+    const rows = count > 0 ? sheet.getRange(2, 1, count, preview ? 4 : 2).getValues() : [];
+    if (count > 0 && ['claim', 'releaseClaim'].includes(request.action)) {
+      const leases = sheet.getRange(2, 8, count, 4).getValues();
+      rows.forEach((row, i) => {
+        [row[7], row[8], row[9], row[10]] = leases[i];
+      });
+    }
+    function readJob(index) {
+      return sheet.getRange(index + 2, 1, 1, leaseIndex < 0 ? 11 : 19).getValues()[0];
+    }
     const ids = rows.filter(r => r[0]).map(r => String(r[0]));
     if (new Set(ids).size !== ids.length) throw new Error('Duplicate Job IDs. Give every row a unique ID.');
     const now = Date.now();
@@ -79,14 +91,16 @@ function queueRequest(request) {
     if (request.action === 'claim') {
       if (claimKey && props.getProperty(claimKey)) return { job: null };
       // A retry of the same request returns its original claim, not another job.
-      const existing = request.claimId && rows.find(r => r[7] === request.worker && r[9] === request.claimId);
+      const previous = request.claimId ? rows.findIndex(r => r[7] === request.worker && r[9] === request.claimId) : -1;
+      const existing = previous >= 0 ? readJob(previous) : null;
       if (existing) return { job: existing[1] === 'Working' ? { id: String(existing[0]), instructions: String(existing[2]), input: String(existing[3]), format: String(existing[4] || 'text'), maxTokens: Number(existing[5]) || 512, lease: existing[9], leaseUntil: existing[8] } : null };
 
       for (let i = 0; i < rows.length; i++) {
-        const row = rows[i];
+        let row = rows[i];
         if (!row[0]) continue;
         const expired = row[1] === 'Working' && Date.parse(String(row[8])) <= now;
         if (row[1] !== 'Ready' && !expired) continue;
+        row = readJob(i);
         const attempts = Number(row[10]) || 0;
         if (attempts >= MAX_ATTEMPTS || !String(row[2]).trim()) {
           sheet.getRange(i + 2, 2).setValue('Needs review');
@@ -110,8 +124,8 @@ function queueRequest(request) {
       return { job: null };
     }
     const index = rows.findIndex(r => String(r[0]) === request.jobId);
-    if (index < 0) throw new Error('Job no longer exists.');
-    const row = rows[index], n = index + 2;
+    if (index < 0) return { stale: true };
+    const row = readJob(index), n = index + 2;
     // Keep the lease token after completion so an upload retry is idempotent.
     if (row[7] !== request.worker || row[9] !== request.lease) return { stale: true };
     if (request.action === 'complete' && ['Done', 'Needs review', 'Error'].indexOf(row[1]) >= 0) return { ok: true };
