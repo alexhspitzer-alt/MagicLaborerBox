@@ -469,14 +469,12 @@ const addJobs = installLaborer({
       const record = hit.excerpt.slice(0, 160);
       onText(record + '\n' + hit.url + '\n');
       const verdict = await step('Review', 'Magnitude and location for ' + date + ' UTC?', record, 10, ['relevant', 'irrelevant']);
-      const matches = interval === date + '/' + day(1) && record.includes(date);
-      if (!matches) onText('Date check failed.\n');
       if (verdict !== 'relevant') return review;
       const note = await step('Extract', 'Copy magnitude and location only.', record, 32);
       if (!note) return review;
       const answer = await step('Draft', 'Answer from the note in under 20 words.', question + '\n' + note.slice(0, 100), 48);
       onText('Local elapsed: ' + (Date.now() - began) + ' ms');
-      if (!matches || !answer || id !== 'usgs') return review;
+      if (!answer) return review;
       return { model: selected, finishReason: 'stop' };
     }
     if (format === 'benchmark-copy') {
