@@ -436,6 +436,49 @@ const addJobs = installLaborer({
   lock: value => { laborerLocked = value; controls(); },
   async generate(job: Job, onText, temperatureOverride, choices) {
     const format = job.format.trim().toLowerCase();
+    if (format === 'research-local-quake') {
+      const question = job.input.trim();
+      const date = question.match(/\b\d{4}-\d{2}-\d{2}\b/)?.[0];
+      if (!date) throw new Error('Include a UTC date in YYYY-MM-DD format.');
+      const start = Date.parse(date + 'T00:00:00Z');
+      const day = (offset: number) => new Date(start + offset * 86400000).toISOString().slice(0, 10);
+      const began = Date.now();
+      onText('Started ' + new Date(began).toISOString() + '\n');
+      async function step(label: string, instructions: string, input: string, maxTokens: number, options?: string[]) {
+        const before = performance.now();
+        let output = '';
+        const result = await generateJob({ ...job, instructions, input, maxTokens },
+          part => { output += part; }, temperatureOverride, options);
+        output = output.trim();
+        onText(label + ' (' + Math.round(performance.now() - before) + ' ms, ' + result.finishReason + '): ' + output + '\n');
+        if (!output || (options && !options.includes(output)) || result.finishReason !== 'stop') return '';
+        return output;
+      }
+      const review = { model: selected, finishReason: 'evidence_unconfirmed' };
+      const id = await step('Source', 'Pick the best source.', question, 12, ['wikipedia', 'usgs', 'openlibrary']);
+      const source = sourceGroups.flatMap(group => group.tools).find(tool => tool.id === id);
+      if (!source) return review;
+      const intervals = [-1, 1, 0].map(n => day(n) + '/' + day(n + 1));
+      const interval = await step('Query', 'Choose the UTC interval. End is exclusive.', question, 32, intervals);
+      if (!interval) return review;
+      const query = id === 'usgs' ? interval.replace('/', '|') + '|5' : 'Earthquake ' + interval.slice(0, 10);
+      const before = performance.now();
+      const [hit] = await searchSources(source, query, new Set());
+      onText('Lookup (' + Math.round(performance.now() - before) + ' ms): ' + query + '\n');
+      if (!hit) return { model: selected, finishReason: 'no_evidence' };
+      const record = hit.excerpt.slice(0, 160);
+      onText(record + '\n' + hit.url + '\n');
+      const verdict = await step('Review', 'Magnitude and location for ' + date + ' UTC?', record, 10, ['relevant', 'irrelevant']);
+      const matches = interval === date + '/' + day(1) && record.includes(date);
+      if (!matches) onText('Date check failed.\n');
+      if (verdict !== 'relevant') return review;
+      const note = await step('Extract', 'Copy magnitude and location only.', record, 32);
+      if (!note) return review;
+      const answer = await step('Draft', 'Answer from the note in under 20 words.', question + '\n' + note.slice(0, 100), 48);
+      onText('Local elapsed: ' + (Date.now() - began) + ' ms');
+      if (!matches || !answer || id !== 'usgs') return review;
+      return { model: selected, finishReason: 'stop' };
+    }
     if (format === 'benchmark-copy') {
       // Each line starts a fresh generation. Keep timing outside the prompt.
       const inputs = job.input.trim().split(/\r?\n/);
