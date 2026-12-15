@@ -5,7 +5,7 @@ const RETAINED = 'magic-laborer.retained-result.v1';
 const CLAIM = 'magic-laborer.claim.v1';
 const KEY_COOKIE = 'magic-laborer.worker-key.v1';
 const TEMPERATURE = 'magic-laborer.temperature.v1';
-type Result = { jobId: string; lease: string; status: string; result: string; model: string; finishReason: string; error: string; endpoint: string; worker: string };
+type Result = { claimMs?: number; jobId: string; lease: string; status: string; result: string; model: string; finishReason: string; error: string; endpoint: string; worker: string };
 type Host = {
   available: () => boolean;
   generate: (job: Job, onText: (text: string) => void, temperatureOverride?: number, choices?: readonly string[]) => Promise<{ finishReason: string | null; model: string; scores?: string }>;
@@ -165,15 +165,19 @@ export function installLaborer(host: Host) {
     let response: Awaited<ReturnType<QueueClient['request']>> | undefined;
     for (let attempt = 0; attempt < 8; attempt++) {
       try {
-        response = await client!.request('complete', result);
+        // Reconnect after inference, then reuse the acknowledged bridge for the next claim.
+        client?.close();
+        client = new QueueClient(endpoint, element<HTMLInputElement>('queue-key').value.trim(), worker);
+        const payload = result.claimMs !== undefined
+          ? { ...result, error: [result.error, 'Claim ' + result.claimMs + ' ms', 'Upload attempt ' + (attempt + 1)].filter(Boolean).join(' · ') }
+          : result;
+        response = await client.request('complete', payload);
         break;
       } catch (error) {
         if (!isTransient(error)) throw error;
         if (attempt === 7) break;
-        status('Google is busy or disconnected. Saved result retained; retrying upload…');
+        status(`Upload ${attempt + 1} failed (${String(error)}). Saved result retained. Retrying…`);
         await delay(Math.min(30000, 2000 * 2 ** attempt));
-        client?.close();
-        client = new QueueClient(endpoint, element<HTMLInputElement>('queue-key').value.trim(), worker);
       }
     }
     if (!response || response.stale) {
@@ -236,6 +240,7 @@ export function installLaborer(host: Host) {
           releasing = saved.releasing === true;
         }
         localStorage.setItem(CLAIM, JSON.stringify({ endpoint, worker, claimId, releasing }));
+        const claimStart = Date.now();
         let reply: Awaited<ReturnType<QueueClient['request']>> | undefined;
         for (let attempt = 0; !releasing && attempt < 3; attempt++) {
           try { reply = await client.request('claim', { claimId }); break; }
@@ -257,6 +262,7 @@ export function installLaborer(host: Host) {
           await delay(10000);
           continue;
         }
+        const claimMs = Date.now() - claimStart;
         const job = reply.job;
         if (!job) { localStorage.removeItem(CLAIM); status('Queue empty. Checking again in 15 seconds.'); await delay(15000); continue; }
         element('queue-job').textContent = `${job.id}: ${job.instructions}`;
@@ -299,7 +305,7 @@ export function installLaborer(host: Host) {
           if (lostLease) { resultStatus = 'Needs review'; error = 'The job lease was lost during generation.'; }
         } catch (failure) { resultStatus = 'Error'; error = String(failure); pauseRequested = true; }
         finally { clearInterval(heartbeat); }
-        const result: Result = { jobId: job.id, lease: job.lease, status: resultStatus, result: output, model, finishReason, error, endpoint, worker };
+        const result: Result = { claimMs: job.format === 'research-local-quake' ? claimMs : undefined, jobId: job.id, lease: job.lease, status: resultStatus, result: output, model, finishReason, error, endpoint, worker };
         // Refuse to claim another job unless durable saving and upload both succeed.
         localStorage.setItem(OUTBOX, JSON.stringify(result));
         status(`Uploading ${job.id}…`); await upload();
