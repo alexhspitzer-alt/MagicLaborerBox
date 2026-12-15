@@ -436,6 +436,38 @@ const addJobs = installLaborer({
   lock: value => { laborerLocked = value; controls(); },
   async generate(job: Job, onText, temperatureOverride, choices) {
     const format = job.format.trim().toLowerCase();
+    if (format === 'benchmark-copy') {
+      // Each line starts a fresh generation. Keep timing outside the prompt.
+      const inputs = job.input.trim().split(/\r?\n/);
+      if (inputs.length > 5 || inputs.some(input => !input.trim())) {
+        throw new Error('Supply one to five nonempty benchmark lines.');
+      }
+      const calls = [];
+      const started = performance.now();
+      const startedAt = new Date().toISOString();
+      const model = selected;
+      let finishReason: string | null = 'stop';
+      for (const input of inputs) {
+        let output = '';
+        const start = performance.now();
+        let firstTextMs: number | null = null;
+        const result = await generateJob({ ...job, input }, delta => {
+          if (delta && firstTextMs === null) firstTextMs = Math.round(performance.now() - start);
+          output += delta;
+        }, temperatureOverride ?? 0);
+        calls.push({
+          input, output, matches: output.trim() === input, firstTextMs,
+          elapsedMs: Math.round(performance.now() - start), finish: result.finishReason,
+        });
+        if (result.finishReason !== 'stop') finishReason = result.finishReason;
+        if (result.finishReason !== 'stop' && result.finishReason !== 'length') break;
+      }
+      onText(JSON.stringify({
+        startedAt, model, temperature: temperatureOverride ?? 0,
+        elapsedMs: Math.round(performance.now() - started), calls,
+      }));
+      return { finishReason, model };
+    }
     if (format === 'research-lookup') {
       // Sheets supplies the selected adapter on line one and its query below.
       const [sourceId, ...lines] = job.input.trim().split(/\r?\n/);
