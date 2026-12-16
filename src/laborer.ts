@@ -288,6 +288,7 @@ export function installLaborer(host: Host) {
             if (!output.trim() || (finishReason !== 'stop' && !reachedTokenLimit)) {
               resultStatus = 'Needs review';
               if (finishReason === 'grammar_sampling_error') error = 'The model sampler rejected a token during constrained decoding.';
+              else if (finishReason === 'amb_error') error = 'AMB failed. See the result JSON for details.';
               else if (finishReason === 'no_evidence') error = 'No supporting passage was found.';
               else if (finishReason === 'evidence_unconfirmed') error = 'The model did not confirm that the passages support a complete answer.';
               else error = 'Empty or interrupted output.';

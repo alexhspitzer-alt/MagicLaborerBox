@@ -436,6 +436,26 @@ const addJobs = installLaborer({
   lock: value => { laborerLocked = value; controls(); },
   async generate(job: Job, onText, temperatureOverride, choices) {
     const format = job.format.trim().toLowerCase();
+    if (format === 'research' && job.instructions.replace(temperaturePrefix, '').startsWith('[amb]')) {
+      const { runAMB } = await import('./amb/run.mjs');
+      const tag = job.instructions.match(temperaturePrefix);
+      const temperature = temperatureOverride ?? (tag ? Number(tag[1]) : 0);
+      const system = element<HTMLTextAreaElement>('queue-system').value.trim();
+      const limit = getModel(selected).contextTokens ?? CONTEXT_SIZE;
+      const run = await runAMB({
+        question: job.input.trim(), jobId: job.id, model: selected, temperature, system,
+        budget: limit - 128 - 48 - new TextEncoder().encode(system).length,
+        report: (text: string) => { element('queue-output').textContent = text; },
+        generate: async (instructions: string, input: string) => {
+          let text = '';
+          const result = await generateJob({ id: 'amb', instructions, input, maxTokens: 48 },
+            delta => { text += delta; }, temperature);
+          return { text, finish: result.finishReason };
+        }
+      });
+      onText(run.json);
+      return { finishReason: run.finish, model: selected };
+    }
     if (format === 'research-local-quake') {
       const question = job.input.trim();
       const date = question.match(/\b\d{4}-\d{2}-\d{2}\b/)?.[0];

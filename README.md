@@ -116,3 +116,13 @@ connection and refuses an older bridge rather than silently leaving claims stran
 ### Queue research
 
 Add one row per question in **Jobs**. Give it a unique **Job ID**, set **Status** to `Ready`, put `Research question` in **Instructions**, enter the question in **Input**, and set **Output format** to `research`. Leave **Max output tokens** blank. Load a text model, connect to Sheets, and start the worker. The answer, sources and research log appear in **Result**. A search that finds no supporting passage is marked **Needs review**. For the current forced-choice research workflow use `research-constrained`; `research` selects the classic workflow.
+
+## Auto Magic Box comparisons
+
+Load a text model and connect the queue. Under Add tasks choose Auto Magic Box and use Add 3 comparison questions or enter your own. Add to drafts and send to Sheets. Start the worker. Repeat with fresh rows after changing models. Only updated workers understand the tag, so pause older workers during comparisons.
+
+For spreadsheet input use a unique Job ID, Ready, Instructions `[amb] Research question`, Input containing one question and Format `research`. Temperature defaults to zero. The existing temperature tag and worker override apply. Each generation uses up to 48 tokens. The worker runs the selected WebLLM model with the queue system prompt and loads two MiniLM specialists on demand. Source queries go to public APIs.
+
+Result JSON uses `laborer.amb.v1`. Compare meta.model, meta.generations, meta.elapsedMs (includes specialist loading and retrieval but excludes queue transfers), plan, route.ranking, attempts and snapshot. General excerpts are stored under top_excerpt and marked Needs review. The exact earthquake and DOI shortcuts bypass generation and are labeled direct. A failed job retains error details in JSON. The existing outbox retries completed uploads. Interrupted computation may restart from the beginning.
+
+The research modules under src/amb are adapted from alexhspitzer-alt/AutoMagicBox at 8890f285fbb976d74ad61b4af23766f001a9af24.

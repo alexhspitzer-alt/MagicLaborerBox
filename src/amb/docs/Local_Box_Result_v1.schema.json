@@ -1,0 +1,550 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Local Box terminal result v1",
+  "description": "Controller output only. Validate with format checks and the job-specific semantic tests before accepting data. A draft is for display only.",
+  "$defs": {
+    "evidence": {
+      "type": "object",
+      "required": [
+        "id",
+        "source",
+        "record",
+        "captured_utc",
+        "snapshot_sha256"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{1,96}$"
+        },
+        "source": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{1,96}$"
+        },
+        "record": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300,
+          "pattern": "\\S"
+        },
+        "captured_utc": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32,
+          "pattern": "Z$",
+          "format": "date-time"
+        },
+        "snapshot_sha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        }
+      },
+      "additionalProperties": false
+    },
+    "event": {
+      "type": "object",
+      "required": [
+        "kind",
+        "event_id",
+        "time_utc",
+        "magnitude",
+        "location",
+        "evidence_id"
+      ],
+      "properties": {
+        "kind": {
+          "const": "earthquake"
+        },
+        "event_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{1,96}$"
+        },
+        "time_utc": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32,
+          "pattern": "Z$",
+          "format": "date-time"
+        },
+        "magnitude": {
+          "type": "number"
+        },
+        "location": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300,
+          "pattern": "\\S"
+        },
+        "evidence_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{1,96}$"
+        }
+      },
+      "additionalProperties": false
+    },
+    "label": {
+      "type": "object",
+      "required": [
+        "kind",
+        "item_id",
+        "label_id",
+        "evidence_id"
+      ],
+      "properties": {
+        "kind": {
+          "const": "classification"
+        },
+        "item_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{1,96}$"
+        },
+        "label_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{1,96}$"
+        },
+        "evidence_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{1,96}$"
+        }
+      },
+      "additionalProperties": false
+    },
+    "span": {
+      "type": "object",
+      "required": [
+        "kind",
+        "evidence_id",
+        "start_utf8",
+        "end_utf8",
+        "text"
+      ],
+      "properties": {
+        "kind": {
+          "const": "span"
+        },
+        "evidence_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{1,96}$"
+        },
+        "start_utf8": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "end_utf8": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1000,
+          "pattern": "\\S"
+        }
+      },
+      "additionalProperties": false
+    },
+    "draft": {
+      "type": "object",
+      "required": [
+        "kind",
+        "text",
+        "evidence_ids"
+      ],
+      "properties": {
+        "kind": {
+          "const": "draft"
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 3000,
+          "pattern": "\\S"
+        },
+        "evidence_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,96}$"
+          },
+          "minItems": 1,
+          "maxItems": 20
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "oneOf": [
+    {
+      "type": "object",
+      "required": [
+        "version",
+        "job_id",
+        "goal_id",
+        "status",
+        "contract",
+        "data",
+        "evidence",
+        "reason"
+      ],
+      "properties": {
+        "version": {
+          "const": "box.result.v1"
+        },
+        "job_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{1,96}$"
+        },
+        "goal_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{1,96}$"
+        },
+        "status": {
+          "const": "ok"
+        },
+        "contract": {
+          "const": "largest_quake_utc.v1"
+        },
+        "data": {
+          "$ref": "#/$defs/event"
+        },
+        "evidence": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/evidence"
+          },
+          "minItems": 1,
+          "maxItems": 20
+        },
+        "reason": {
+          "const": null
+        }
+      },
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "required": [
+        "version",
+        "job_id",
+        "goal_id",
+        "status",
+        "contract",
+        "data",
+        "evidence",
+        "reason"
+      ],
+      "properties": {
+        "version": {
+          "const": "box.result.v1"
+        },
+        "job_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{1,96}$"
+        },
+        "goal_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{1,96}$"
+        },
+        "status": {
+          "const": "ok"
+        },
+        "contract": {
+          "const": "classify.v1"
+        },
+        "data": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/label"
+          },
+          "minItems": 1,
+          "maxItems": 20
+        },
+        "evidence": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/evidence"
+          },
+          "minItems": 1,
+          "maxItems": 20
+        },
+        "reason": {
+          "const": null
+        }
+      },
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "required": [
+        "version",
+        "job_id",
+        "goal_id",
+        "status",
+        "contract",
+        "data",
+        "evidence",
+        "reason"
+      ],
+      "properties": {
+        "version": {
+          "const": "box.result.v1"
+        },
+        "job_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{1,96}$"
+        },
+        "goal_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{1,96}$"
+        },
+        "status": {
+          "const": "ok"
+        },
+        "contract": {
+          "const": "extract.v1"
+        },
+        "data": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/span"
+          },
+          "minItems": 1,
+          "maxItems": 20
+        },
+        "evidence": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/evidence"
+          },
+          "minItems": 1,
+          "maxItems": 20
+        },
+        "reason": {
+          "const": null
+        }
+      },
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "required": [
+        "version",
+        "job_id",
+        "goal_id",
+        "status",
+        "contract",
+        "data",
+        "evidence",
+        "reason"
+      ],
+      "properties": {
+        "version": {
+          "const": "box.result.v1"
+        },
+        "job_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{1,96}$"
+        },
+        "goal_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{1,96}$"
+        },
+        "status": {
+          "const": "ok"
+        },
+        "contract": {
+          "const": "draft.v1"
+        },
+        "data": {
+          "$ref": "#/$defs/draft"
+        },
+        "evidence": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/evidence"
+          },
+          "minItems": 1,
+          "maxItems": 20
+        },
+        "reason": {
+          "const": null
+        }
+      },
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "required": [
+        "version",
+        "job_id",
+        "goal_id",
+        "status",
+        "contract",
+        "data",
+        "evidence",
+        "reason"
+      ],
+      "properties": {
+        "version": {
+          "const": "box.result.v1"
+        },
+        "job_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{1,96}$"
+        },
+        "goal_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{1,96}$"
+        },
+        "status": {
+          "const": "needs_input"
+        },
+        "contract": {
+          "enum": [
+            "largest_quake_utc.v1",
+            "classify.v1",
+            "extract.v1",
+            "draft.v1",
+            "unresolved"
+          ]
+        },
+        "data": {
+          "const": null
+        },
+        "evidence": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/evidence"
+          },
+          "minItems": 0,
+          "maxItems": 20
+        },
+        "reason": {
+          "enum": [
+            "ambiguous_goal",
+            "missing_input"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "required": [
+        "version",
+        "job_id",
+        "goal_id",
+        "status",
+        "contract",
+        "data",
+        "evidence",
+        "reason"
+      ],
+      "properties": {
+        "version": {
+          "const": "box.result.v1"
+        },
+        "job_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{1,96}$"
+        },
+        "goal_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{1,96}$"
+        },
+        "status": {
+          "const": "review"
+        },
+        "contract": {
+          "enum": [
+            "largest_quake_utc.v1",
+            "classify.v1",
+            "extract.v1",
+            "draft.v1",
+            "unresolved"
+          ]
+        },
+        "data": {
+          "const": null
+        },
+        "evidence": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/evidence"
+          },
+          "minItems": 0,
+          "maxItems": 20
+        },
+        "reason": {
+          "enum": [
+            "unsupported",
+            "insufficient_evidence",
+            "conflict",
+            "budget",
+            "invalid_output",
+            "truncated",
+            "no_progress"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "required": [
+        "version",
+        "job_id",
+        "goal_id",
+        "status",
+        "contract",
+        "data",
+        "evidence",
+        "reason"
+      ],
+      "properties": {
+        "version": {
+          "const": "box.result.v1"
+        },
+        "job_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{1,96}$"
+        },
+        "goal_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{1,96}$"
+        },
+        "status": {
+          "const": "error"
+        },
+        "contract": {
+          "enum": [
+            "largest_quake_utc.v1",
+            "classify.v1",
+            "extract.v1",
+            "draft.v1",
+            "unresolved"
+          ]
+        },
+        "data": {
+          "const": null
+        },
+        "evidence": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/evidence"
+          },
+          "minItems": 0,
+          "maxItems": 20
+        },
+        "reason": {
+          "enum": [
+            "tool_failed",
+            "runtime_failed",
+            "storage_failed"
+          ]
+        }
+      },
+      "additionalProperties": false
+    }
+  ]
+}

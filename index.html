@@ -76,13 +76,18 @@
           <fieldset id="task-fields">
             <div class="builder-grid">
               <label>Task type<select id="task-type">
-                <option value="research-constrained">Research question · forced choice</option>
+                <option value="research-amb">Auto Magic Box · selected model + specialists</option>
+                <option value="research-constrained" selected>Research question · forced choice</option>
                 <option value="research">Research question · classic</option>
                 <option value="text">Text generation or extraction</option>
                 <option value="choice">Fixed-choice classification</option>
                 <option value="json">JSON output</option>
               </select></label>
               <label>Queue status<select id="task-status"><option value="Ready">Ready · run with the batch</option><option value="Queued">Queued · hold for later</option></select></label>
+            </div>
+            <div id="amb-options" hidden>
+              <button type="button" class="secondary" id="task-samples">Add 3 comparison questions</button>
+              <p>Uses the loaded text model. Search terms go to public catalogs. Sheets saves the plan, timing, scores and excerpts as JSON. Unverified excerpts go to Needs review.</p>
             </div>
             <label id="task-instructions-label" hidden>Instructions<textarea id="task-instructions" rows="2" placeholder="What should the worker do for each input?"></textarea></label>
             <label id="task-choices-label" hidden>Allowed choices · one per line<textarea id="task-choices" rows="2" placeholder="YES&#10;NO"></textarea></label>

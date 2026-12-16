@@ -1,0 +1,330 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "version": {
+      "const": "box.route.v1"
+    },
+    "job_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{1,96}$"
+    },
+    "run_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{1,96}$"
+    },
+    "mode": {
+      "enum": [
+        "A0",
+        "A",
+        "B",
+        "C",
+        "D",
+        "E",
+        "F"
+      ]
+    },
+    "catalog_sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "policy_sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "input_sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "trace_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{1,96}$"
+    },
+    "ranking": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "source_id": {
+            "enum": [
+              "wikipedia",
+              "wiktionary",
+              "wikibooks",
+              "wikisource",
+              "wikivoyage",
+              "commons",
+              "wikidata",
+              "europepmc",
+              "pubmed",
+              "arxiv",
+              "crossref",
+              "datacite",
+              "dblp",
+              "openlibrary",
+              "gutendex",
+              "loc",
+              "archive",
+              "worldbank",
+              "bls",
+              "eurostat",
+              "oecd",
+              "usgs",
+              "nws",
+              "openmeteo",
+              "gbif",
+              "inaturalist"
+            ]
+          },
+          "keywords": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0
+          },
+          "cosine": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "minimum": -1,
+            "maximum": 1
+          },
+          "rrf": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "logit": {
+            "type": [
+              "number",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "source_id",
+          "keywords",
+          "cosine",
+          "rrf",
+          "logit"
+        ]
+      },
+      "maxItems": 26
+    },
+    "ms": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "claim": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "load": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "generate": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "embed": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "rank": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "local": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        }
+      },
+      "required": [
+        "claim",
+        "load",
+        "generate",
+        "embed",
+        "rank",
+        "local"
+      ]
+    },
+    "status": {
+      "enum": [
+        "selected",
+        "abstain",
+        "error"
+      ]
+    },
+    "source_id": {
+      "anyOf": [
+        {
+          "enum": [
+            "wikipedia",
+            "wiktionary",
+            "wikibooks",
+            "wikisource",
+            "wikivoyage",
+            "commons",
+            "wikidata",
+            "europepmc",
+            "pubmed",
+            "arxiv",
+            "crossref",
+            "datacite",
+            "dblp",
+            "openlibrary",
+            "gutendex",
+            "loc",
+            "archive",
+            "worldbank",
+            "bls",
+            "eurostat",
+            "oecd",
+            "usgs",
+            "nws",
+            "openmeteo",
+            "gbif",
+            "inaturalist"
+          ]
+        },
+        {
+          "const": null
+        }
+      ]
+    },
+    "reason": {
+      "type": [
+        "string",
+        "null"
+      ]
+    }
+  },
+  "required": [
+    "version",
+    "job_id",
+    "run_id",
+    "mode",
+    "catalog_sha256",
+    "policy_sha256",
+    "input_sha256",
+    "trace_id",
+    "ranking",
+    "ms",
+    "status",
+    "source_id",
+    "reason"
+  ],
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Local Box route decision v1",
+  "oneOf": [
+    {
+      "properties": {
+        "status": {
+          "const": "selected"
+        },
+        "source_id": {
+          "enum": [
+            "wikipedia",
+            "wiktionary",
+            "wikibooks",
+            "wikisource",
+            "wikivoyage",
+            "commons",
+            "wikidata",
+            "europepmc",
+            "pubmed",
+            "arxiv",
+            "crossref",
+            "datacite",
+            "dblp",
+            "openlibrary",
+            "gutendex",
+            "loc",
+            "archive",
+            "worldbank",
+            "bls",
+            "eurostat",
+            "oecd",
+            "usgs",
+            "nws",
+            "openmeteo",
+            "gbif",
+            "inaturalist"
+          ]
+        },
+        "reason": {
+          "const": null
+        },
+        "ranking": {
+          "type": "array",
+          "minItems": 1
+        }
+      }
+    },
+    {
+      "properties": {
+        "status": {
+          "const": "abstain"
+        },
+        "source_id": {
+          "const": null
+        },
+        "reason": {
+          "enum": [
+            "no_signal",
+            "tie",
+            "low_support",
+            "small_margin",
+            "unavailable",
+            "needs_input",
+            "uncalibrated",
+            "budget",
+            "input_too_long",
+            "invalid_description"
+          ]
+        }
+      }
+    },
+    {
+      "properties": {
+        "status": {
+          "const": "error"
+        },
+        "source_id": {
+          "const": null
+        },
+        "reason": {
+          "enum": [
+            "model",
+            "invalid_output",
+            "storage",
+            "runtime",
+            "catalog"
+          ]
+        }
+      }
+    }
+  ]
+}

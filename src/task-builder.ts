@@ -75,7 +75,19 @@ export function installTaskBuilder(host: Host) {
       : pending.length ? 'Retry uses the same job IDs, including any already received by Sheets.' : 'Selected drafts will be appended to the connected Jobs sheet.';
     element('task-draft-count').textContent = drafts.length ? `Local drafts (${drafts.length})` : 'Local drafts';
   };
+  button('samples').addEventListener('click', () => {
+    const samples = [
+      'How popular is tap dancing?',
+      'What was Germany’s population in 2023?',
+      'What is the origin of the “Shave and a Haircut, Two Bits” jingle?',
+    ];
+    lines.checked = true;
+    question.value = [...new Set([...question.value.split(/\r?\n/).filter(Boolean), ...samples])].join('\n');
+    question.dispatchEvent(new Event('input', { bubbles: true }));
+  });
   const syncFields = () => {
+    element('amb-options').hidden = kind.value !== 'research-amb';
+    button('samples').hidden = !!editing;
     element('task-instructions-label').hidden = research();
     element('task-tokens-label').hidden = research();
     element('task-choices-label').hidden = kind.value !== 'choice';
@@ -108,6 +120,7 @@ export function installTaskBuilder(host: Host) {
     kind.value = d.format.startsWith('choice:') ? 'choice' : d.format;
     if (kind.value === 'choice') choices.value = d.format.slice(7).split('|').join('\n');
     const tag = d.instructions.match(/^\[temperature=([\d.]+)\]\s*/);
+    if (d.format === 'research' && d.instructions.slice(tag?.[0].length ?? 0).startsWith('[amb]')) kind.value = 'research-amb';
     temp.value = tag?.[1] ?? ''; instruction.value = d.instructions.slice(tag?.[0].length ?? 0);
     question.value = d.input; status.value = d.status; tokens.value = String(d.maxTokens);
     runs.value = '1'; lines.checked = false; syncFields(); remember(); controls();
@@ -123,7 +136,7 @@ export function installTaskBuilder(host: Host) {
       box.onchange = () => void action(async () => { await update(rows => rows.map(r => r.id === d.id && !r.target ? { ...r, selected: box.checked } : r)); });
       const description = document.createElement('span'), meta = document.createElement('small');
       description.textContent = d.input || d.instructions;
-      const researchLimit = d.format === 'research-constrained' ? 360 : d.format === 'research' ? 180 : 0;
+      const researchLimit = d.instructions.includes('[amb]') ? 0 : d.format === 'research-constrained' ? 360 : d.format === 'research' ? 180 : 0;
       const clipped = researchLimit && new TextEncoder().encode(d.input).length > researchLimit;
       meta.textContent = [clipped && `Research uses the first ${researchLimit} UTF-8 bytes. Edit to shorten.`, d.target ? 'Awaiting confirmation' : d.status, d.format, d.maxTokens && `${d.maxTokens} tokens`, d.input && d.instructions].filter(Boolean).join(' · ');
       description.append(meta); label.append(box, description);
@@ -155,7 +168,7 @@ export function installTaskBuilder(host: Host) {
   }
   function build(): NewJob[] {
     const isResearch = research();
-    if (!['research-constrained', 'research', 'text', 'choice', 'json'].includes(kind.value)) throw new Error('Choose a task type.');
+    if (!['research-amb', 'research-constrained', 'research', 'text', 'choice', 'json'].includes(kind.value)) throw new Error('Choose a task type.');
     const repeat = runs.valueAsNumber;
     if (!Number.isInteger(repeat) || repeat < 1 || repeat > 300 ||
         temp.validity.badInput || (temp.value && (!Number.isFinite(temp.valueAsNumber) || temp.valueAsNumber < 0 || temp.valueAsNumber > 2)) ||
@@ -168,7 +181,9 @@ export function installTaskBuilder(host: Host) {
       if (values.length < 2 || values.some(v => /[|\p{Cc}\p{Cs}]/u.test(v)) || new Set(values).size !== values.length) throw new Error('Enter at least two distinct choices, one per line, without | characters.');
       format = 'choice:' + values.join('|');
     }
-    const base = isResearch ? 'Research question' : instruction.value.trim();
+    const amb = format === 'research-amb';
+    if (amb) format = 'research';
+    const base = amb ? '[amb] Research question' : isResearch ? 'Research question' : instruction.value.trim();
     if (!base) throw new Error('Enter instructions for the worker.');
     const inputs = lines.checked ? question.value.split('\n').map(v => v.trim()).filter(Boolean) : [question.value.trim()];
     if (!inputs.length || (isResearch && inputs.some(v => !v))) throw new Error(isResearch ? 'Enter a research question.' : 'Enter one input per line.');
