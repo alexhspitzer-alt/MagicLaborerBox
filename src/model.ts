@@ -53,6 +53,24 @@ export const MODELS: ModelOption[] = [
   textOption('Ministral-3-3B-Instruct-2512-BF16', 'Ministral 3 3B Instruct', '3B', 2050, 'Instruct'),
   textOption('Phi-4-mini-instruct', 'Phi 4 Mini 3.8B Instruct', '3.8B', 2200, 'Instruct'),
   textOption('gemma-2-2b-it', 'Gemma 2 2B Instruct', '2B', 1470, 'Instruct'),
+  {
+    id: 'gemma-2-2b-it-q4f16_1-MLC-4k', name: 'Gemma 2 2B Instruct · standard float16',
+    mode: 'text', size: '2B · 4-bit', cacheMiB: 1470, context: '4,096 tokens',
+    contextTokens: 4096, requiresF16: true,
+    description: 'Standard context Gemma 2. Requires GPU float16.'
+  },
+  {
+    id: 'phi-2-q4f32_1-MLC', name: 'Phi-2 2.7B · base',
+    mode: 'text', size: '2.7B · 4-bit', cacheMiB: 1550, context: '2,048 tokens',
+    contextTokens: 2048, specialty: 'Base',
+    description: 'Pretrained continuation model. Download size is estimated. The app sends chat prompts, which may reduce instruction following.'
+  },
+  {
+    id: 'phi-2-q4f16_1-MLC', name: 'Phi-2 2.7B · base float16',
+    mode: 'text', size: '2.7B · 4-bit', cacheMiB: 1550, context: '2,048 tokens',
+    contextTokens: 2048, specialty: 'Base', requiresF16: true,
+    description: 'Pretrained continuation model using float16 computation. Download size is estimated. The app sends chat prompts, which may reduce instruction following.'
+  },
   textOption('Mistral-7B-Instruct-v0.3', 'Mistral 7B Instruct v0.3', '7B', 3900, 'Instruct'),
   textOption('Llama-3.1-8B-Instruct', 'Llama 3.1 8B Instruct', '8B', 4500, 'Instruct'),
   { ...compactText, id: 'SmolLM2-360M-Instruct-q4f16_1-MLC', name: 'SmolLM2 360M · low memory', mode: 'text', cacheMiB: 196, size: '360M · 4-bit', description: 'The lightest text option on devices with GPU float16. Good for short, simple jobs.' },
